@@ -218,11 +218,16 @@ window.CONFIG = {
 
   tech: {
     sizeRefShare: 0.005,          // country GDP share of world at which cost mult = 1
-    sizeExponent: 0.6, sizeMultRange: [0.25, 6],
-    tierCost: [6, 12, 22, 40],    // base $B per tier at modern scale
+    sizeExponent: 0.8, sizeMultRange: [0.02, 40], // cost grows a bit slower than the economy: big states research cheaper per $ of income
+    tierCost: [12, 26, 45, 75],     // base $B per tier at modern scale (x eraScale x size mult x government)
     airPerLevel: 0.07,            // power bonus per level of air superiority
     reconTerrainCut: 0.25,        // share of enemy terrain bonus removed per recon level (max 2)
     droneCounterCut: 0.75,        // share of enemy drone bonus negated by counter-drone
+    researchDays: [60, 120, 180, 270], // days to research a tier (x government tech multiplier)
+    perTechGeneral: 0.035,        // every tech adds this to the general land tech multiplier (war.js techMult)
+    diffusionDiscount: 0.3,       // cost cut when the whole world already knows a tech (scaled by GDP share that has it)
+    cancelRefund: 0.5,            // share of the price returned when a project is cancelled
+    warDamageCap: 0.25,           // most tax income strategic bombing + grid attacks can take
     aiResearchEveryDays: 30,
     aiReserveYears: 0.15,         // AI keeps this much revenue before buying tech
   },

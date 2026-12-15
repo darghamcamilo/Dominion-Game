@@ -196,7 +196,7 @@
     // ---------------------------------------------------------------- combat
     techMult(c, kind) {
       const fx = c.fx || {};
-      return Math.pow(1 + c.techs.length * 0.035 + (kind === 'atk' ? fx.landAtk || 0 : fx.landDef || 0), CONFIG.military.techExponent);
+      return Math.pow(1 + c.techs.length * CONFIG.tech.perTechGeneral + (kind === 'atk' ? fx.landAtk || 0 : fx.landDef || 0), CONFIG.military.techExponent);
     },
     sidePower(f, id, role, enemy, soilId) {
       const C = this.c(id), E = this.c(enemy), fx = C.fx || {}, efx = E.fx || {}, st = CONFIG.strategies[f.strat[id]];
@@ -465,9 +465,11 @@
       if (type === 'cede') {
         let gdp = 0;
         const list = occupied.length ? occupied : (this.owned[loser] || []).filter((rid) => this.R[rid].adj.some((a) => S.regions[a] && S.regions[a].owner === winner)).slice(0, 1);
-        for (const rid of list) { if ((this.owned[loser] || []).length <= 1) break; gdp += S.regions[rid].gdp; this.transferRegion(rid, winner); }
+        let moved = 0;
+        for (const rid of list) { if ((this.owned[loser] || []).length <= 1) break; gdp += S.regions[rid].gdp; this.transferRegion(rid, winner); moved++; }
         const pay = gdp * W().conquestPayoutGdp; W_.treasury += pay;
-        summary = `${L.name} cedes ${list.length} region${list.length === 1 ? '' : 's'} to ${W_.name}. War spoils: ${U.money(pay)}.`;
+        summary = moved ? `${L.name} cedes ${moved} region${moved === 1 ? '' : 's'} to ${W_.name}. War spoils: ${U.money(pay)}.`
+          : `${L.name} has no land it can give up without ceasing to exist; ${W_.name} settles for peace.`;
       }
       if (type === 'vassal') {
         L.overlord = winner;
