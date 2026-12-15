@@ -6,6 +6,32 @@ Read this first if you are picking up the work in a new session.
 
 The rewrite is finished, tested and pushed on branch `claude/dominion-game` (draft PR #2 into `main`). Nothing is half-written. The open question is whether to merge PR #2 or play it first.
 
+## Session 3 (Dec 15, 2026): desktop only, simpler
+
+Camilo asked for three things after merging PR #2: remove the phone layout (desktop only), no requirement to start a war, and a simpler in-game UI. Done:
+
+- **Desktop only:**
+  - Removed the phone CSS, pinch zoom and double tap.
+  - Input is now mouse only: left click acts, drag pans, scroll zooms, right click opens the menu, hover shows a tooltip.
+- **No war requirement:**
+  - Clicking (or boating to) any country that isn't your ally declares war automatically (`G.canAttack` returns `declare`, and `G.attack` calls `declareWar`).
+  - The player has no truce after peace. AIs still respect the 60-second truce.
+- **Simpler UI:**
+  - The left sidebar, Diplomacy list, info card and double-tap menu are gone.
+  - Tech and Menu are dropdowns in the top bar.
+  - Country info is a hover tooltip.
+  - The right-click menu has at most two buttons: Ally or Cancel alliance, Trade or Cancel trade, and Ask for peace at war.
+  - Gift Gold, Send Troops and Embargo were deleted.
+- **Tests:** `tests/ui.js` now uses `UI.click` / `UI.rightClick` / `pop`. Both tests pass. Playwright desktop check: no errors.
+
+The goals list below is the original spec. Where it says tap, double tap, phone or sidebar, session 3 replaces it.
+
+## Session 2 (Dec 15, 2026)
+
+- Tests are now in the repo: `tests/sim.js` (Node rules sim, every era) and `tests/ui.js` (jsdom click-through of the whole UI, every era). Both pass.
+- Late-game gold (old step 3): tech prices now scale with income (`income` seconds per tech in `js/config.js`), warship price growth 35% to 50%. In 30-minute sims unspent gold dropped from about 150K to 300K down to 20K to 60K, and the top tech is still unbought at 30 minutes.
+- Still open: once all 8 techs are owned, gold builds up again. A real fix is one gold sink; not added because the spec says add one only if Camilo asks.
+
 ## Original goals for the rewrite (from Camilo)
 
 Make it play almost like OpenFront.io: simple, fast, readable, fun in the first 30 seconds. When in doubt, delete a feature. Don't ask questions; decide and list changes. The details:
@@ -65,13 +91,13 @@ The deliverable is code, a README on running it, and a list of what was deleted 
   - `js/grid.js` holds the tile raster (about 146k land tiles) and water BFS.
   - `js/game.js` holds the rules: troops, gold, attacks, boats, warships, trade, diplomacy, capitals, surrender, victory.
 - **AI:** `js/ai.js`, scaled by difficulty.
-- **Map:** `js/map.js` draws the cached base and land mask, the territory raster, ships, labels, and handles pinch zoom and tap/double tap.
+- **Map:** `js/map.js` draws the cached base and land mask, the territory raster, ships, labels, and handles mouse input.
 - **UI:**
-  - `js/ui.js`: top bar, war bar, sidebar panels, card, context menu, proposals, toasts, slider.
+  - `js/ui.js`: top bar with Tech/Menu dropdowns, war bar, hover tooltip, right-click menu, proposals, toasts, slider.
   - `js/main.js`: main menu, New Game screen with live map preview, game loop.
 - **Supporting files:**
   - `js/sound.js`: synthesized sounds with a toggle.
-  - `css/style.css`: desktop and phone layouts.
+  - `css/style.css`: desktop layout.
 - **Data:**
   - `data/eras.js` holds era names, units, ships, tech names and curated colours.
   - `data/eras/*.js` maps were rebuilt.
@@ -81,16 +107,13 @@ The deliverable is code, a README on running it, and a list of what was deleted 
   - Node headless sims for all eras (average tick about 1.5 ms, worst about 35 ms with every country active).
   - Scripted-player survival and win sims.
   - Playwright on desktop and iPhone 13: no page errors, about 60 fps.
-  - Test scripts lived in the old session's scratchpad and are not in the repo.
+  - The first session's test scripts were lost; session 2 added `tests/sim.js` and `tests/ui.js`.
 
 ## Next steps, in order
 
 1. Camilo plays it, on Easy first, then decides on merging PR #2.
 2. Collect his notes and tune `js/config.js`. Every balance number is there.
-3. **Known weak spot:** late-game gold piles up with nothing to spend it on. Options, simplest first:
-   - raise tech or warship costs;
-   - let Gift Gold matter more;
-   - add one gold sink only if he asks (the spec said prefer deleting).
+3. Late-game gold: partly fixed in session 2 (tech scales with income). If he still sees gold piling up, the next option is one gold sink if he asks (Gift Gold was deleted in session 3) (the spec said prefer deleting).
 4. Optional, only if asked: bring back the Khans and Conquistador eras.
    - Add them to `ERAS` and `ERA_ORDER` in `data/eras.js`.
    - Add them to the `ERAS` list in `tools/build_eras.js` with sources `world_1200` and `world_1500`.
@@ -113,7 +136,7 @@ The deliverable is code, a README on running it, and a list of what was deleted 
 - **Rendering:**
   - The static layers (ocean, coasts, land mask) are cached and only re-rendered when the view changes.
   - The territory raster is composited through the mask each frame.
-  - `resize()` returns early on no-op resizes, because mobile browsers fire them constantly and they used to cancel camera moves.
+  - `resize()` returns early on no-op resizes, so camera moves don't get cancelled.
 - **Map edges:** the map doesn't wrap at the date line.
 - **Licence:** `data/eras/*.js` historical maps are GPL-3.0 (historical-basemaps).
 - **Untracked leftover:** `/home/user/dominion` (outside the repo) is an old copy Camilo can delete.

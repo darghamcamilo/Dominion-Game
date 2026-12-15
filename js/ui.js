@@ -1,6 +1,7 @@
-// In-game UI: top bar, war bar, 3-button sidebar + panel, info card, double-tap menu, proposals, toasts, troop slider.
+// In-game UI (desktop): top bar with Tech + Menu dropdowns, war bar, hover tooltip, right-click menu,
+// AI offers, toasts, and the bottom bar (troop slider, auto attack, warship).
 const UI = {
-  actions: {}, panel: null, cardFor: 0, menuFor: 0, menuCell: -1, overShown: false, askCd: {},
+  actions: {}, pop: null, menuFor: 0, overShown: false, askCd: {},
   on(name, fn) { this.actions[name] = fn; },
   act(name, arg) { const f = this.actions[name]; if (f) f(arg); },
   get S() { return G.S; },
@@ -9,7 +10,8 @@ const UI = {
   init() {
     document.addEventListener('click', (e) => {
       const el = e.target.closest('[data-act]');
-      if (!el || el.disabled) return;
+      if (!el) { if (!e.target.closest('#pop, #ctx, #topbar')) { this.closePop(); this.closeMenu(); } return; }
+      if (el.disabled) return;
       e.preventDefault();
       Sound.play('click');
       this.act(el.dataset.act, el.dataset.arg);
@@ -20,7 +22,7 @@ const UI = {
       if (!G.S || Main.mode !== 'game') return;
       if (e.code === 'Space') { e.preventDefault(); this.act('pause'); }
       if (e.key === '1' || e.key === '2' || e.key === '3') this.act('speed', [1, 2, 4][+e.key - 1]);
-      if (e.key === 'Escape') { this.closeMenu(); this.hideCard(); this.openPanel(null); }
+      if (e.key === 'Escape') { this.closeMenu(); this.closePop(); }
     });
     this.bindActions();
   },
@@ -28,21 +30,23 @@ const UI = {
   // ---------------------------------------------------------------- HUD
   startGame() {
     const S = this.S, P = this.P, E = G.E;
-    this.overShown = false; this.panel = null; this.askCd = {};
+    this.overShown = false; this.pop = null; this.askCd = {};
     U.byId('hud').classList.remove('hidden');
     U.byId('topbar').innerHTML = `
       <div class="tb-name"><span class="swatch" style="background:${P.color}"></span><b>${U.esc(P.name)}</b></div>
-      <div class="tb-stat" id="tb-troops-box" title="${E.troops}">${Icons.svg(E.unitArt, 22)}<div><b id="tb-troops">0</b><div class="fill"><i id="tb-fill"></i></div></div></div>
-      <div class="tb-stat" id="tb-gold-box" title="Gold">${Icons.svg('coin', 22)}<div><b id="tb-gold">0</b></div></div>
-      <div class="tb-speed" id="tb-speed"></div>`;
-    U.byId('side').innerHTML = [['dip', 'users', 'Diplomacy'], ['tech', 'flask', 'Tech'], ['settings', 'gear', 'Settings']]
-      .map(([id, ic, lab]) => `<button class="side-btn" data-act="side" data-arg="${id}" id="side-${id}" title="${lab}">${Icons.svg(ic, 26)}<span>${lab}</span></button>`).join('');
+      <div class="tb-stat" id="tb-troops-box">${Icons.svg(E.unitArt, 22)}<div><b id="tb-troops">0</b><div class="fill"><i id="tb-fill"></i></div></div></div>
+      <div class="tb-stat" id="tb-gold-box">${Icons.svg('coin', 22)}<b id="tb-gold">0</b></div>
+      <div class="tb-speed" id="tb-speed"></div>
+      <div class="tb-tools">
+        <button data-act="pop" data-arg="tech" id="btn-tech">${Icons.svg('flask', 18)}Tech</button>
+        <button data-act="pop" data-arg="menu" id="btn-menu" title="Menu">${Icons.svg('gear', 18)}</button>
+      </div>`;
     U.byId('bottom').innerHTML = `
-      <div class="slider"><div class="sl-top"><span>${Icons.svg(E.unitArt, 16)} Send <b id="sl-pct"></b></span><small id="sl-n"></small></div>
+      <div class="slider"><div class="sl-top"><span>Attack with <b id="sl-pct"></b></span><small id="sl-n"></small></div>
         <input type="range" id="share" min="10" max="100" step="5" value="${Math.round(S.share * 100)}"></div>
       <button class="big-btn toggle" data-act="auto" id="btn-auto">${Icons.svg('bolt', 20)}<span>Auto attack<small id="auto-state">Off</small></span></button>
       <button class="big-btn" data-act="warship" id="btn-ship">${Icons.svg('ship', 20)}<span>${U.esc(E.ships.war)}<small id="ship-cost"></small></span></button>`;
-    this.hideCard(); this.closeMenu(); this.openPanel(null);
+    this.closeMenu(); this.closePop(); this.hover(-1);
     U.byId('props').innerHTML = ''; U.byId('toasts').innerHTML = '';
     this.setShare(S.share * 100);
     this.update();
@@ -52,7 +56,7 @@ const UI = {
     const el = U.byId('sl-pct'); if (el) el.textContent = Math.round(this.S.share * 100) + '%';
     this.updateShare();
   },
-  updateShare() { const n = U.byId('sl-n'); if (n) n.textContent = '= ' + U.num(this.P.troops * this.S.share); },
+  updateShare() { const n = U.byId('sl-n'); if (n) n.textContent = U.num(this.P.troops * this.S.share) + ' ' + G.E.troops.toLowerCase(); },
 
   update() {
     const S = this.S; if (!S || Main.mode !== 'game') return;
@@ -73,8 +77,8 @@ const UI = {
     sb.classList.toggle('poor', P.gold < G.warshipCost(P));
     this.renderWar();
     this.renderProps();
-    if (this.cardFor) this.renderCard();
-    if (this.panel && (S.ticks % 5 === 0 || this.panelDirty)) this.renderPanel();
+    if (this.pop && (S.ticks % 5 === 0 || this.popDirty)) this.renderPop();
+    if (this.tipCell >= 0) this.hover(this.tipCell, this.tipX, this.tipY);
     if (S.gameOver && !this.overShown) this.showGameOver();
   },
   renderWar() {
@@ -89,7 +93,7 @@ const UI = {
     el.className = p >= 0.5 ? 'winning' : 'losing';
   },
 
-  // ---------------------------------------------------------------- toasts + proposals
+  // ---------------------------------------------------------------- toasts + AI offers
   toast(text, kind) {
     const box = U.byId('toasts'); if (!box) return;
     const t = document.createElement('div');
@@ -104,105 +108,89 @@ const UI = {
     const vis = S.proposals.slice(0, CONFIG.diplomacy.maxVisibleProposals);
     for (const p of vis) if (p.shown < 0) p.shown = S.time;
     const key = vis.map((p) => p.id).join(',');
-    const text = { ally: 'offers an alliance', trade: 'offers a trade route', peace: 'asks for peace' };
-    const icon = { ally: 'handshake', trade: 'trade', peace: 'dove' };
+    const text = { ally: 'offers an alliance', trade: 'wants to trade', peace: 'asks for peace' };
     if (box.dataset.key !== key) {
       box.dataset.key = key;
       box.innerHTML = vis.map((p) => `<div class="prop" data-id="${p.id}">
-        <div class="prop-h">${Icons.svg(icon[p.kind], 18)}<span><b>${U.esc(G.name(p.from))}</b> ${text[p.kind]}</span></div>
-        <div class="prop-b"><button class="yes" data-act="propYes" data-arg="${p.id}">Accept</button><button class="no" data-act="propNo" data-arg="${p.id}">Decline</button></div>
-        <div class="prop-t"><i></i></div></div>`).join('');
+        <span class="swatch" style="background:${S.C[p.from].color}"></span><span class="pt"><b>${U.esc(G.name(p.from))}</b> ${text[p.kind]}</span>
+        <button class="yes" data-act="propYes" data-arg="${p.id}" title="Accept">${Icons.svg('plus', 16)}</button><button class="no" data-act="propNo" data-arg="${p.id}" title="Decline">${Icons.svg('close', 16)}</button>
+        <i class="pbar"></i></div>`).join('');
     }
     for (const p of vis) {
-      const el = box.querySelector(`[data-id="${p.id}"] .prop-t i`);
-      if (el) el.style.width = (100 - (S.time - p.shown) / CONFIG.diplomacy.proposalSeconds * 100) + '%';
+      const el = box.querySelector(`[data-id="${p.id}"] .pbar`);
+      if (el) el.style.width = Math.max(0, 100 - (S.time - p.shown) / CONFIG.diplomacy.proposalSeconds * 100) + '%';
     }
   },
 
-  // ---------------------------------------------------------------- tap handling
-  tap(cell, x, y) {
-    if (cell < 0) { this.hideCard(); this.closeMenu(); return; }
-    const S = this.S, P = S.player, o = S.owner[cell];
-    if (this.menuFor) this.closeMenu();
-    if (o === 0) {
-      this.hideCard();
-      this.attack(cell);
-      return;
-    }
-    this.showCard(o, x, y);
-    if (o !== P && G.rel(P, o).war) this.attack(cell);
+  // ---------------------------------------------------------------- mouse on the map
+  relText(o) {
+    const S = this.S, P = S.player;
+    if (o === P) return '<span class="tag you">You</span>';
+    const r = G.rel(P, o), out = [];
+    out.push(r.war ? '<span class="tag war">At war</span>' : r.ally ? '<span class="tag ally">Ally</span>' : '<span class="tag neutral">Neutral</span>');
+    if (r.route) out.push('<span class="tag trade">Trading</span>');
+    return out.join('');
   },
-  doubleTap(cell, x, y) {
+  hover(cell, x, y) {
+    const el = U.byId('tip');
+    this.tipCell = cell; this.tipX = x; this.tipY = y;
+    if (cell == null || cell < 0 || this.menuFor) { el.classList.add('hidden'); return; }
+    const S = this.S, o = S.owner[cell], P = S.player;
+    let html;
+    if (o === 0) html = `<b>Empty land</b><small>Click to claim it</small>`;
+    else {
+      const c = S.C[o];
+      const hint = o === P ? 'Your land' : G.rel(P, o).ally ? 'Right-click for options' : 'Click to attack · right-click for options';
+      html = `<div class="tip-h"><span class="swatch" style="background:${c.color}"></span><b>${U.esc(c.name)}</b>${this.relText(o)}</div>
+        <div class="tip-s">${Icons.svg(G.E.unitArt, 15)}${U.num(c.troops)}<span class="sep"></span>${Icons.svg('coin', 15)}${U.num(c.gold)}</div><small>${hint}</small>`;
+    }
+    el.innerHTML = html;
+    el.classList.remove('hidden');
+    const W = window.innerWidth, H = window.innerHeight, w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.min(x + 18, W - w - 8) + 'px';
+    el.style.top = Math.min(y + 18, H - h - 8) + 'px';
+  },
+  click(cell) {
+    this.closeMenu(); this.closePop();
     if (cell < 0) return;
+    const S = this.S, o = S.owner[cell];
+    if (o === S.player) return;
+    if (o > 0 && G.rel(S.player, o).ally) { this.toast(`${G.name(o)} is your ally. Right-click to cancel the alliance first.`, 'warn'); return; }
+    this.attack(cell);
+  },
+  rightClick(cell, x, y) {
+    this.closePop();
+    if (cell < 0) { this.closeMenu(); return; }
     const o = this.S.owner[cell];
-    if (o > 0 && o !== this.S.player) { this.hideCard(); this.openMenu(o, x, y, cell); }
+    if (o > 0 && o !== this.S.player) this.openMenu(o, x, y); else this.closeMenu();
   },
   attack(cell) {
     const S = this.S, P = S.player;
     const troops = G.sendTroops(P, S.share);
     const r = G.attack(P, cell, troops);
     if (!r.ok) { this.toast(r.why, 'warn'); return; }
-    if (r.mode === 'boat') this.toast(`${G.E.ships.boat} sails with ${U.num(troops)} troops.`, 'info');
+    if (r.mode === 'boat') this.toast(`${G.E.ships.boat} sails with ${U.num(troops)} ${G.E.troops.toLowerCase()}.`, 'info');
   },
 
-  // ---------------------------------------------------------------- info card
-  relTags(o) {
-    const S = this.S, P = S.player;
-    if (o === P) return '<span class="tag you">You</span>';
-    const r = G.rel(P, o), out = [];
-    out.push(r.war ? '<span class="tag war">At war</span>' : r.ally ? '<span class="tag ally">Ally</span>' : '<span class="tag neutral">Neutral</span>');
-    if (r.route) out.push('<span class="tag trade">Trading</span>');
-    if (!r.war && S.time < r.truce) out.push(`<span class="tag truce">Truce ${U.time(r.truce - S.time)}</span>`);
-    return out.join('');
-  },
-  showCard(o, x, y) { this.cardFor = o; this.cardPos = [x, y]; this.renderCard(); },
-  renderCard() {
-    const o = this.cardFor, c = this.S.C[o], el = U.byId('card');
-    if (!c || !c.alive) { this.hideCard(); return; }
-    el.innerHTML = `<div class="card-h"><span class="swatch" style="background:${c.color}"></span><div><b>${U.esc(c.name)}</b><small>${CONFIG.governments[c.gov].name}</small></div></div>
-      <div class="tags">${this.relTags(o)}</div>
-      <div class="card-s"><div>${Icons.svg(G.E.unitArt, 16)}<b>${U.num(c.troops)}</b></div><div>${Icons.svg('coin', 16)}<b>${U.num(c.gold)}</b></div></div>
-      ${o !== this.S.player ? '<small class="hint">Double tap for actions</small>' : ''}`;
-    el.classList.remove('hidden');
-    this.place(el, this.cardPos[0], this.cardPos[1]);
-  },
-  hideCard() { this.cardFor = 0; U.byId('card').classList.add('hidden'); },
-  place(el, x, y) {
-    if (window.innerWidth <= 760) { el.style.left = '6px'; el.style.right = '6px'; el.style.top = 'auto'; return; }
-    el.style.right = 'auto';
-    const w = el.offsetWidth, h = el.offsetHeight, W = window.innerWidth, H = window.innerHeight;
-    let left = x + 16, top = y + 12;
-    if (left + w > W - 8) left = x - w - 16;
-    if (top + h > H - 96) top = H - 96 - h;
-    el.style.left = U.clamp(left, 8, W - w - 8) + 'px';
-    el.style.top = U.clamp(top, 70, H - h - 8) + 'px';
-  },
-
-  // ---------------------------------------------------------------- double-tap menu
+  // ---------------------------------------------------------------- right-click menu
   menuButtons(o) {
-    const S = this.S, P = S.player, r = G.rel(P, o), out = [];
-    const b = (act, icon, label, cls) => out.push(`<button class="mbtn ${cls || ''}" data-act="${act}" data-arg="${o}">${Icons.svg(icon, 20)}<span>${label}</span></button>`);
-    if (r.war) { b('m-attack', 'sword', 'Attack', 'danger'); b('m-peace', 'dove', 'Ask for Peace'); return out; }
-    if (r.ally) {
-      b('m-unally', 'close', 'Cancel Alliance');
-      r.route ? b('m-untrade', 'trade', 'Cancel Trade') : b('m-trade', 'trade', 'Trade');
-      b('m-send', G.E.unitArt, 'Send Troops');
-      return out;
-    }
-    b('m-ally', 'handshake', 'Ally');
-    if (r.route) { b('m-untrade', 'trade', 'Cancel Trade'); b('m-embargo', 'shield', 'Embargo'); }
-    else if (S.time >= r.embargo) b('m-trade', 'trade', 'Trade');
-    if (S.time >= r.truce) b('m-war', 'swords', 'Declare War', 'danger');
-    b('m-gift', 'gift', 'Gift Gold');
+    const r = G.rel(this.S.player, o), out = [];
+    const b = (act, icon, label) => out.push(`<button class="mbtn" data-act="${act}" data-arg="${o}">${Icons.svg(icon, 18)}<span>${label}</span></button>`);
+    if (r.war) b('m-peace', 'dove', 'Ask for peace');
+    else r.ally ? b('m-unally', 'close', 'Cancel alliance') : b('m-ally', 'handshake', 'Ally');
+    if (!r.war) r.route ? b('m-untrade', 'trade', 'Cancel trade') : b('m-trade', 'trade', 'Trade');
     return out;
   },
-  openMenu(o, x, y, cell) {
-    this.menuFor = o; this.menuCell = cell;
+  openMenu(o, x, y) {
+    this.menuFor = o;
     const c = this.S.C[o], el = U.byId('ctx');
-    el.innerHTML = `<div class="ctx-h"><span class="swatch" style="background:${c.color}"></span><b>${U.esc(c.name)}</b>${this.relTags(o)}</div>
-      <div class="ctx-b">${this.menuButtons(o).join('')}</div>`;
+    el.innerHTML = `<div class="ctx-h"><span class="swatch" style="background:${c.color}"></span><b>${U.esc(c.name)}</b>${this.relText(o)}</div>
+      ${this.menuButtons(o).join('')}`;
     el.classList.remove('hidden');
-    this.place(el, x, y);
+    U.byId('tip').classList.add('hidden');
+    const W = window.innerWidth, H = window.innerHeight, w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.min(x + 6, W - w - 8) + 'px';
+    el.style.top = Math.min(y + 6, H - h - 8) + 'px';
   },
   closeMenu() { this.menuFor = 0; U.byId('ctx').classList.add('hidden'); },
   canAsk(o, kind) {
@@ -213,30 +201,23 @@ const UI = {
   },
 
   bindActions() {
-    const done = () => { this.closeMenu(); this.panelDirty = true; this.update(); };
-    this.on('side', (id) => this.openPanel(this.panel === id ? null : id));
-    this.on('pause', () => { this.S.paused = !this.S.paused; this.update(); });
+    const done = () => { this.closeMenu(); this.popDirty = true; this.update(); };
+    const P = () => this.S.player;
+    this.on('pop', (id) => this.openPop(this.pop === id ? null : id));
+    this.on('pause', () => { this.S.paused = !this.S.paused; this.popDirty = true; this.update(); });
     this.on('speed', (s) => { this.S.speed = +s; this.S.paused = false; this.update(); });
-    this.on('auto', () => { const P = this.P; P.autoAttack = !P.autoAttack; this.toast(P.autoAttack ? 'Auto attack on: your army expands on its own.' : 'Auto attack off.', 'info'); this.update(); });
+    this.on('auto', () => { const p = this.P; p.autoAttack = !p.autoAttack; this.toast(p.autoAttack ? 'Auto attack on: your army expands on its own.' : 'Auto attack off.', 'info'); this.update(); });
     this.on('warship', () => {
-      const r = G.buildWarship(this.S.player);
+      const r = G.buildWarship(P());
       this.toast(r.ok ? `${G.E.ships.war} launched.` : r.why, r.ok ? 'good' : 'warn'); this.update();
     });
     this.on('buyTech', (t) => {
-      const r = G.buyTech(this.S.player, +t);
+      const r = G.buyTech(P(), +t);
       this.toast(r.ok ? `${G.E.tech[+t]}: ${CONFIG.tech[+t].text}` : r.why, r.ok ? 'good' : 'warn');
-      this.panelDirty = true; this.update();
+      this.popDirty = true; this.update();
     });
     this.on('propYes', (id) => { G.answer(+id, true); this.update(); });
     this.on('propNo', (id) => { G.answer(+id, false); this.update(); });
-    this.on('dip', (o) => {
-      o = +o; const c = this.S.C[o];
-      MapView.centerOnCell(c.label.c);
-      if (o === this.S.player) { this.showCard(o, window.innerWidth / 2, window.innerHeight / 2); return; }
-      this.openMenu(o, window.innerWidth / 2, window.innerHeight / 2, c.capital);
-    });
-    // menu actions
-    const P = () => this.S.player;
     this.on('m-ally', (o) => {
       o = +o; if (!this.canAsk(o, 'ally')) return done();
       if (AI.decide(o, P(), 'ally')) G.ally(P(), o); else this.toast(`${G.name(o)} declines the alliance.`, 'warn');
@@ -248,26 +229,8 @@ const UI = {
       else if (AI.decide(o, P(), 'trade')) G.startTrade(P(), o); else this.toast(`${G.name(o)} declines to trade.`, 'warn');
       done();
     });
-    this.on('m-war', (o) => { o = +o; if (G.declareWar(P(), o)) this.toast('Tap their land to attack.', 'info'); done(); });
-    this.on('m-gift', (o) => {
-      o = +o; const me = this.P, them = this.S.C[o], amt = Math.floor(me.gold * CONFIG.diplomacy.giftShare);
-      if (amt < 1) { this.toast('No gold to give.', 'warn'); return done(); }
-      me.gold -= amt; them.gold += amt; them.opinion = Math.min(1, them.opinion + Math.min(0.5, amt / (them.goldRate * 60 + 1)));
-      this.toast(`Sent ${U.num(amt)} gold to ${them.name}. They like you more.`, 'good'); done();
-    });
     this.on('m-unally', (o) => { G.cancelAlliance(P(), +o); done(); });
-    this.on('m-send', (o) => {
-      o = +o; const amt = Math.floor(this.P.troops * this.S.share);
-      this.P.troops -= amt; this.S.C[o].troops += amt;
-      this.toast(`Sent ${U.num(amt)} troops to ${G.name(o)}.`, 'good'); done();
-    });
     this.on('m-untrade', (o) => { G.cancelTrade(P(), +o); done(); });
-    this.on('m-embargo', (o) => { G.embargo(P(), +o); done(); });
-    this.on('m-attack', (o) => {
-      o = +o; let cell = this.menuCell;
-      if (cell < 0 || this.S.owner[cell] !== o) cell = this.S.C[o].capital;
-      this.closeMenu(); this.attack(cell); this.update();
-    });
     this.on('m-peace', (o) => {
       o = +o; const r = G.rel(P(), o);
       if (this.S.time < r.peaceAsk) { this.toast(`${G.name(o)} won't talk yet. Try in ${Math.ceil(r.peaceAsk - this.S.time)}s.`, 'warn'); return done(); }
@@ -275,65 +238,44 @@ const UI = {
       if (AI.decide(o, P(), 'peace')) G.makePeace(P(), o); else this.toast(`${G.name(o)} refuses peace.`, 'bad');
       done();
     });
-    // settings
-    this.on('sound', () => { Sound.set(!Sound.on); this.panelDirty = true; this.update(); });
+    this.on('sound', () => { Sound.set(!Sound.on); this.popDirty = true; this.update(); });
     this.on('restart', () => Main.restart());
     this.on('quit', () => Main.mainMenu());
     this.on('overWatch', () => { this.closeModal(); this.S.gameOver.watch = true; this.S.paused = false; });
     this.on('overNew', () => { this.closeModal(); Main.newGameScreen(); });
   },
 
-  // ---------------------------------------------------------------- side panel
-  openPanel(id) {
-    this.panel = id;
-    document.querySelectorAll('.side-btn').forEach((b) => b.classList.toggle('on', b.dataset.arg === id));
-    const el = U.byId('panel');
+  // ---------------------------------------------------------------- Tech + Menu dropdowns
+  openPop(id) {
+    this.pop = id;
+    this.closeMenu();
+    document.querySelectorAll('.tb-tools button').forEach((b) => b.classList.toggle('on', b.dataset.arg === id));
+    const el = U.byId('pop');
     if (!id) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
-    this.closeMenu();
-    this.renderPanel();
+    this.renderPop();
   },
-  renderPanel() {
-    this.panelDirty = false;
-    const el = U.byId('panel'), id = this.panel;
-    const scroll = el.querySelector('.pbody') ? el.querySelector('.pbody').scrollTop : 0;
-    const head = (t) => `<div class="phead"><h3>${t}</h3><button class="x" data-act="side" data-arg="${id}">${Icons.svg('close', 18)}</button></div>`;
-    if (id === 'dip') el.innerHTML = head('Diplomacy') + `<div class="pbody">${this.dipList()}</div>`;
-    else if (id === 'tech') el.innerHTML = head('Tech') + `<div class="pbody">${this.techList()}</div>`;
-    else if (id === 'settings') el.innerHTML = head('Settings') + `<div class="pbody">${this.settings()}</div>`;
-    const b = el.querySelector('.pbody'); if (b) b.scrollTop = scroll;
-  },
-  dipList() {
-    const S = this.S, P = S.player;
-    const list = S.C.filter((c) => c && c.alive).sort((a, b) => (a.i === P ? -1 : b.i === P ? 1 : b.tiles - a.tiles));
-    return `<p class="goal">Win: hold ${Math.round(CONFIG.victory.landShare * 100)}% of the land (you: ${(this.P.tiles / G.landTotal * 100).toFixed(1)}%) or outlast the big ${S.majors.length}.</p>` +
-      list.map((c) => `<button class="dip-row" data-act="dip" data-arg="${c.i}"><span class="swatch" style="background:${c.color}"></span>
-        <span class="dn">${U.esc(c.name)}${S.majors.includes(c.i) ? ' ' + Icons.svg('crown', 13, 'major') : ''}</span>
-        <span class="tags">${this.relTags(c.i)}</span><span class="dt">${U.num(c.troops)}</span></button>`).join('');
-  },
-  techList() {
-    const P = this.P;
-    return `<p class="goal">Buy upgrades with gold. Each one is permanent.</p>` + CONFIG.tech.map((t, i) => {
-      const own = P.techs[i], cost = G.techCost(P, i), top = i >= 6;
-      return `<div class="tech ${own ? 'owned' : ''} ${top ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
-        ${own ? `<span class="done">${Icons.svg('star', 16)} Owned</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 15)}${U.num(cost)}</button>`}</div>`;
-    }).join('');
-  },
-  settings() {
-    const S = this.S;
-    return `<button class="set-row" data-act="pause">${Icons.svg(S.paused ? 'play' : 'pause', 20)}${S.paused ? 'Resume' : 'Pause'}</button>
-      <button class="set-row" data-act="sound">${Icons.svg(Sound.on ? 'sound' : 'mute', 20)}Sound: ${Sound.on ? 'On' : 'Off'}</button>
-      <button class="set-row" data-act="restart">${Icons.svg('restart', 20)}Restart this game</button>
-      <button class="set-row" data-act="quit">${Icons.svg('home', 20)}Main menu</button>
-      <div class="howto"><h4>How to play</h4>
-        <p><b>Tap empty land</b> next to you to grab it. <b>Tap enemy land</b> to attack.</p>
-        <p><b>Double tap</b> any country for ally, trade, war and peace.</p>
-        <p>The <b>slider</b> sets how many troops each attack uses. Across water, a boat goes automatically.</p>
-        <p>Space pauses. Keys 1, 2, 3 change speed.</p>
-        <p class="dim">${G.E.name}, ${S.D.name}, ${S.C.filter((c) => c && c.ai).length} AI countries.</p></div>`;
+  closePop() { if (this.pop) this.openPop(null); },
+  renderPop() {
+    this.popDirty = false;
+    const el = U.byId('pop'), S = this.S, P = this.P;
+    if (this.pop === 'tech') {
+      el.innerHTML = CONFIG.tech.map((t, i) => {
+        const own = P.techs[i], cost = G.techCost(P, i);
+        return `<div class="tech ${own ? 'owned' : ''} ${i >= 6 ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
+          ${own ? `<span class="done">${Icons.svg('star', 15)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
+      }).join('');
+    } else if (this.pop === 'menu') {
+      el.innerHTML = `<p class="goal">Goal: hold ${Math.round(CONFIG.victory.landShare * 100)}% of the land (you have ${(P.tiles / G.landTotal * 100).toFixed(1)}%) or outlast the big ${S.majors.length}.</p>
+        <button class="set-row" data-act="pause">${Icons.svg(S.paused ? 'play' : 'pause', 18)}${S.paused ? 'Resume' : 'Pause'}</button>
+        <button class="set-row" data-act="sound">${Icons.svg(Sound.on ? 'sound' : 'mute', 18)}Sound: ${Sound.on ? 'on' : 'off'}</button>
+        <button class="set-row" data-act="restart">${Icons.svg('restart', 18)}Restart</button>
+        <button class="set-row" data-act="quit">${Icons.svg('home', 18)}Main menu</button>
+        <p class="howto"><b>Click</b> land to take it. <b>Right-click</b> a country to ally, trade or make peace. <b>Drag</b> to pan, <b>scroll</b> to zoom. Space pauses.</p>`;
+    }
   },
 
-  // ---------------------------------------------------------------- modal
+  // ---------------------------------------------------------------- game over
   showGameOver() {
     const S = this.S, o = S.gameOver; this.overShown = true; S.paused = true;
     const P = this.P;

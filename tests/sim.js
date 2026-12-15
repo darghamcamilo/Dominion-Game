@@ -40,7 +40,7 @@ for (const era of eras) {
           if (best) G.declareWar(P.i, best);
         }
       }
-      if (t % 3000 === 0 && t) log.push(Math.round(S.time / 60) + 'm:' + U.num(P.gold) + 'g/' + Math.round(100 * P.tiles / G.landTotal) + '%');
+      if (t % 3000 === 0 && t) log.push(Math.round(S.time / 60) + 'm:' + U.num(P.gold) + 'g(+' + Math.round(P.goldRate) + '/s)/' + Math.round(100 * P.tiles / G.landTotal) + '%');
     }
     return { name: P.name, alive: P.alive, over: S.gameOver && S.gameOver.text, share: Math.round(100 * P.tiles / G.landTotal),
       gold: Math.round(P.gold), spent: Math.round(spent), techs: P.techs.filter(Boolean).length, ships: P.warships,

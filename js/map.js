@@ -1,8 +1,8 @@
-// Map: vector coastlines + a territory raster (one pixel per tile), ships, labels. Smooth zoom/pan, tap and double tap.
+// Map: vector coastlines + a territory raster (one pixel per tile), ships, labels. Smooth zoom/pan, mouse input.
 const MapView = {
   canvas: null, ctx: null, dpr: 1, w: 0, h: 0, fit: 1,
   view: { scale: 1, ox: 0, oy: 0 }, goal: null, dirty: true,
-  onTap: null, onDoubleTap: null,
+  onTap: null, onHover: null, onRightClick: null,
   THEMES: {
     parchment: { bg: '#2a2219', oceanA: '#c4d6c8', oceanB: '#9ebfb2', wave: 'rgba(70,100,90,.16)', rim: '#4b3c2b', outline: '#4a3a29',
       shadow: 'rgba(58,40,20,.35)', label: '#2f2418', halo: 'rgba(250,242,222,.92)', grat: 'rgba(80,90,70,.16)', land: '#eee3c8', dot: 'rgba(120,100,70,.28)' },
@@ -107,7 +107,7 @@ const MapView = {
   clamp(v) {
     v.scale = U.clamp(v.scale, this.fit * 0.5, this.fit * 40);
     const hw = 2.74 * v.scale, hh = 1.43 * v.scale;
-    const mx = Math.max(0, hw - this.w / 2 + 60) + (Main.mode === 'setup' ? 420 : 0), my = Math.max(0, hh - this.h / 2 + 60) + (Main.mode === 'setup' ? this.h * 0.4 : 0);
+    const mx = Math.max(0, hw - this.w / 2 + 60) + (Main.mode === 'setup' ? 420 : 0), my = Math.max(0, hh - this.h / 2 + 60) + 0;
     v.ox = U.clamp(v.ox, this.w / 2 - mx, this.w / 2 + mx);
     v.oy = U.clamp(v.oy, this.h / 2 - my, this.h / 2 + my);
   },
@@ -123,12 +123,12 @@ const MapView = {
   },
   // Screen point the camera aims at; the setup panel covers part of the screen.
   focus() {
-    if (Main.mode === 'setup') return window.innerWidth <= 760 ? [this.w / 2, this.h * 0.2] : [(444 + this.w) / 2, this.h / 2];
+    if (Main.mode === 'setup') return [(444 + this.w) / 2, this.h / 2];
     return [this.w / 2, this.h / 2];
   },
   home() {
-    const [fx, fy] = this.focus(), narrow = Main.mode === 'setup' && window.innerWidth <= 760;
-    const scale = narrow ? Math.min(this.w / 5.8, this.h * 0.38 / 2.95) : Main.mode === 'setup' ? Math.min((this.w - 444) / 5.6, this.h / 2.95) : this.fit;
+    const [fx, fy] = this.focus();
+    const scale = Main.mode === 'setup' ? Math.min((this.w - 444) / 5.6, this.h / 2.95) : this.fit;
     this.view = { scale, ox: fx, oy: fy }; this.goal = null; this.dirty = true;
   },
   centerOnCell(c, zoom) {
@@ -151,62 +151,37 @@ const MapView = {
     return G.nearestCell(c, (n) => g.region[n] >= 0, 1);
   },
 
+  // Mouse only: left click acts, left drag pans, wheel zooms, right click opens the country menu, hover shows a tooltip.
   bindInput() {
-    const c = this.canvas, pts = new Map();
-    let drag = null, pinch = null, lastTap = null;
+    const c = this.canvas;
+    let drag = null;
     const pos = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = pos(e); this.zoomAt(x, y, Math.exp(-e.deltaY * 0.0022), true); }, { passive: false });
     c.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
       c.setPointerCapture(e.pointerId);
-      pts.set(e.pointerId, pos(e));
-      if (pts.size === 1) { const [x, y] = pos(e); drag = { x, y, ox: this.view.ox, oy: this.view.oy, t: performance.now(), moved: false }; }
-      if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), scale: this.view.scale, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, ox: this.view.ox, oy: this.view.oy };
-        if (drag) drag.moved = true;
-      }
+      const [x, y] = pos(e);
+      drag = { x, y, ox: this.view.ox, oy: this.view.oy, moved: false };
     });
     c.addEventListener('pointermove', (e) => {
-      if (!pts.has(e.pointerId)) return;
-      pts.set(e.pointerId, pos(e));
-      if (pinch && pts.size >= 2) {
-        const [a, b] = [...pts.values()];
-        const d = Math.hypot(a[0] - b[0], a[1] - b[1]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
-        const s = U.clamp(pinch.scale * d / Math.max(10, pinch.d), this.fit * 0.5, this.fit * 40);
-        const wx = (pinch.cx - pinch.ox) / pinch.scale, wy = (pinch.cy - pinch.oy) / pinch.scale;
-        this.view = { scale: s, ox: cx - wx * s, oy: cy - wy * s }; this.clamp(this.view); this.goal = null; this.dirty = true;
+      const [x, y] = pos(e);
+      if (drag) {
+        const dx = x - drag.x, dy = y - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) > 5) { drag.moved = true; if (this.onHover) this.onHover(-1); }
+        if (drag.moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
         return;
       }
-      if (drag) {
-        const [x, y] = pos(e), dx = x - drag.x, dy = y - drag.y;
-        if (!drag.moved && Math.hypot(dx, dy) > 7) drag.moved = true;
-        if (drag.moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
-      }
+      if (this.onHover) this.onHover(this.cellAtScreen(x, y), x, y);
     });
-    const end = (e) => {
-      if (!pts.has(e.pointerId)) return;
+    c.addEventListener('pointerup', (e) => {
+      if (e.button !== 0 || !drag) return;
       const [x, y] = pos(e);
-      pts.delete(e.pointerId);
       c.style.cursor = '';
-      if (pts.size < 2) pinch = null;
-      if (pts.size === 0 && drag) {
-        const quick = performance.now() - drag.t < 600;
-        if (!drag.moved && quick && e.type === 'pointerup') {
-          const now = performance.now();
-          const cell = this.cellAtScreen(x, y);
-          if (lastTap && now - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
-            lastTap = null;
-            if (this.onDoubleTap) this.onDoubleTap(cell, x, y);
-          } else {
-            lastTap = { t: now, x, y };
-            if (this.onTap) this.onTap(cell, x, y);
-          }
-        }
-        drag = null;
-      }
-    };
-    c.addEventListener('pointerup', end);
-    c.addEventListener('pointercancel', end);
+      if (!drag.moved && this.onTap) this.onTap(this.cellAtScreen(x, y), x, y);
+      drag = null;
+    });
+    c.addEventListener('pointerleave', () => { if (!drag && this.onHover) this.onHover(-1); });
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); const [x, y] = pos(e); if (this.onRightClick) this.onRightClick(this.cellAtScreen(x, y), x, y); });
   },
 
   // ---------------------------------------------------------------- drawing
