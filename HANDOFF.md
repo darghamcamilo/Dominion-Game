@@ -6,6 +6,26 @@ Read this first if you are picking up the work in a new session.
 
 The rewrite is finished, tested and pushed on branch `claude/dominion-game` (draft PR #2 into `main`). Nothing is half-written. The open question is whether to merge PR #2 or play it first.
 
+## Session 4 (Dec 15, 2026): icon-only UI, take over, annex, conquer the world
+
+Camilo's spec this round: a double-tap round icon menu, no words in the game screen, easier conquest (troop-ratio speed, Take Over, capital annex, auto attack), mild size-scaled obstacles, win by eliminating everyone, 8x speed, and a 20 to 40 minute Easy conquest. All done. See the README "What changed" and "Assumptions" sections.
+
+- **Engine (`js/game.js`):**
+  - `annex()` flips a whole country on capital loss, only when the player wins or loses it. AI-vs-AI capital loss calls `capitalMoved()`.
+  - Scrap merge in `setOwner`.
+  - Troop-ratio front speed in `attackTick`, plus conscripts.
+  - `takeOver` / `pushTakeover` / `takeoverTick`.
+  - `betrayal` (sets `distrust`), `gift`, `sendTroopsTo`, `embargo`.
+  - `farLoss` (player only), the late-game regrowth boost, and the player's Easy edge (`playerGrowth` / `playerStrength`).
+  - `checkEnd` triggers on all others dead.
+  - `event()` replaces text notes with map animations.
+- **AI (`js/ai.js`):** `coalition()`, the distrust check in `decide`, and anti-player alliances in `diplomacy`.
+- **UI:**
+  - `js/ui.js`: the round menu (`radialButtons`), tag, bubbles, pings, icon top and bottom bars, and the victory screen.
+  - `js/map.js`: double tap, touch-safe input, `effect()` / `drawEffects()` and the `Draw` helpers.
+- **Tests:** `tests/ui.js` now taps, double taps and presses every round-menu button. Both tests pass.
+- **Pacing:** use the scripted conqueror from session 4 (it lived in the scratchpad; easy to rebuild: auto attack plus take over the weakest neighbour). Big starts took about 8 to 16 game minutes for the script.
+
 ## Session 3 (Dec 15, 2026): desktop only, simpler
 
 Camilo asked for three things after merging PR #2: remove the phone layout (desktop only), no requirement to start a war, and a simpler in-game UI. Done:

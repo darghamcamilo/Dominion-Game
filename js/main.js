@@ -8,7 +8,7 @@ const Main = {
     const s = document.createElement('script');
     s.src = 'data/eras/' + id + '.js';
     s.onload = cb;
-    s.onerror = () => UI.toast('Could not load the ' + id + ' map.', 'bad');
+    s.onerror = () => console.error('Could not load the ' + id + ' map.');
     document.head.appendChild(s);
   },
 
@@ -16,11 +16,11 @@ const Main = {
     MapView.init(U.byId('map'));
     UI.init();
     MapView.onTap = (cell, x, y) => {
-      if (this.mode === 'game') UI.click(cell, x, y);
+      if (this.mode === 'game') UI.tap(cell, x, y);
       else if (this.mode === 'setup' && cell >= 0) { const k = G.g.cc[cell]; if (k >= 0 && G.cat[k].cells) this.pick(k, false); }
     };
-    MapView.onHover = (cell, x, y) => { if (this.mode === 'game') UI.hover(cell, x, y); };
-    MapView.onRightClick = (cell, x, y) => { if (this.mode === 'game') UI.rightClick(cell, x, y); };
+    MapView.onDoubleTap = (cell, x, y) => { if (this.mode === 'game') UI.doubleTap(cell, x, y); };
+    MapView.onPan = () => { if (this.mode === 'game') UI.closeAll(); };
     UI.on('newGame', () => this.newGameScreen());
     UI.on('menu', () => this.mainMenu());
     UI.on('era', (id) => { this.ng.era = id; this.ng.k = -1; this.ng.search = ''; this.setEra(id); });
@@ -147,6 +147,7 @@ const Main = {
 
   start() {
     this.preview();
+    MapView.fx = [];
     this.mode = 'game';
     U.byId('screen').classList.add('hidden');
     UI.startGame();
@@ -154,7 +155,6 @@ const Main = {
     const P = G.S.C[G.S.player];
     MapView.centerOnCell(P.capital, this.zoomFor(P.tiles));
     Sound.play('ally');
-    UI.toast('Click empty land to expand. Click any country to attack it. Right-click for alliances and trade.', 'info');
   },
   restart() {
     G.newGame(G.S.startOpts);
