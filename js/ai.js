@@ -127,7 +127,7 @@ const AI = {
     const others = S.C.filter((x) => x && x.alive && x.i !== c.i);
     if (!others.length) return;
     const o = U.pick(others), r = G.rel(c.i, o.i);
-    if (r.war || S.time < r.embargo) return;
+    if (r.war) return;
     if (o.i === P) {
       if (S.time - S.lastAiOffer < CONFIG.ai.proposeToPlayerEvery) return;
       S.lastAiOffer = S.time;

@@ -196,7 +196,7 @@ const G = {
   rel(a, b) {
     const k = a < b ? a * 8192 + b : b * 8192 + a;
     let r = this.S.rel.get(k);
-    if (!r) { r = { ally: false, war: false, route: null, truce: 0, embargo: 0, peaceAsk: 0, warStart: 0, tilesAtStart: {} }; this.S.rel.set(k, r); }
+    if (!r) { r = { ally: false, war: false, route: null, truce: 0, peaceAsk: 0, warStart: 0, tilesAtStart: {} }; this.S.rel.set(k, r); }
     return r;
   },
   status(a, b) { if (a === b) return 'self'; const r = this.rel(a, b); return r.war ? 'war' : r.ally ? 'ally' : 'neutral'; },
@@ -207,7 +207,7 @@ const G = {
 
   declareWar(a, b) {
     const r = this.rel(a, b), S = this.S;
-    if (r.war || r.ally || S.time < r.truce) return false;
+    if (r.war || r.ally || (!this.isPlayer(a) && S.time < r.truce)) return false;
     r.war = true; r.warStart = S.time; r.tilesAtStart = { [a]: S.C[a].tiles, [b]: S.C[b].tiles };
     if (r.route) this.cancelTrade(a, b, true);
     S.C[b].opinion -= 0.4;
@@ -241,7 +241,7 @@ const G = {
   // ================================================================ trade
   startTrade(a, b) {
     const S = this.S, r = this.rel(a, b), A = S.C[a], B = S.C[b];
-    if (r.war || r.route || S.time < r.embargo) return false;
+    if (r.war || r.route) return false;
     if (this.routesOf(a) >= CONFIG.trade.maxRoutes || this.routesOf(b) >= CONFIG.trade.maxRoutes) return false;
     let path = null;
     if (A.coast.size && B.coast.size) {
@@ -264,13 +264,6 @@ const G = {
     S.routes = S.routes.filter((x) => x !== route);
     for (const s of S.ships) if (s.route === route) s.dead = true;
     if (!quiet && (this.isPlayer(a) || this.isPlayer(b))) this.note(`Trade with ${this.name(this.isPlayer(a) ? b : a)} stopped.`, 'info');
-  },
-  embargo(a, b) {
-    const r = this.rel(a, b);
-    this.cancelTrade(a, b, true);
-    r.embargo = this.S.time + CONFIG.trade.embargoSeconds;
-    this.S.C[b].opinion -= 0.3;
-    if (this.isPlayer(a)) this.note(`Embargo on ${this.name(b)} for ${CONFIG.trade.embargoSeconds / 60} minutes.`, 'info');
   },
   payout(route, side) {
     const T = CONFIG.trade, c = this.S.C[side];
@@ -327,11 +320,12 @@ const G = {
     if (o > 0) {
       const r = this.rel(i, o);
       if (r.ally) return { ok: false, why: `${this.name(o)} is your ally.` };
-      if (!r.war) return { ok: false, why: `You are not at war with ${this.name(o)}.`, needWar: true };
     }
-    if (this.landReach(i, cell, o, 5000)) return { ok: true, mode: 'land', target: o };
+    // Attacking someone you are not at war with simply starts the war.
+    const declare = o > 0 && !this.rel(i, o).war;
+    if (this.landReach(i, cell, o, 5000)) return { ok: true, mode: 'land', target: o, declare };
     if (!S.C[i].coast.size) return { ok: false, why: 'No sea route: you have no coastline.' };
-    return { ok: true, mode: 'boat', target: o };
+    return { ok: true, mode: 'boat', target: o, declare };
   },
   sendTroops(i, share) { const c = this.S.C[i]; return Math.floor(c.troops * share); },
 
@@ -339,6 +333,7 @@ const G = {
     const chk = this.canAttack(i, cell);
     if (!chk.ok) return chk;
     if (troops < CONFIG.attack.minTroops) return { ok: false, why: 'Not enough troops.' };
+    if (chk.declare && !this.declareWar(i, chk.target)) return { ok: false, why: `Can't attack ${this.name(chk.target)} right now.` };
     if (chk.mode === 'boat') return this.launchBoat(i, cell, troops);
     this.landAttack(i, chk.target, troops, cell);
     return { ok: true, mode: 'land', target: chk.target };

@@ -1,5 +1,5 @@
 // UI smoke test without a real browser: loads index.html in jsdom with a stub canvas, then clicks through
-// main menu -> New Game -> every era -> Start, plays a few game minutes, taps, double taps, opens every panel and menu action.
+// main menu -> New Game -> every era -> Start, plays a few game minutes, clicks, right-clicks, opens both dropdowns and every menu action.
 // Needs jsdom: `npm install jsdom` somewhere on NODE_PATH. Usage: node tests/ui.js
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const { JSDOM } = require('jsdom');
@@ -70,27 +70,31 @@ for (const era of ev('ERA_ORDER')) {
   // play 3 game minutes at 4x with auto attack, through the real frame loop
   click('speed', '4'); click('auto');
   frames(Math.ceil(3 * 60 * 1000 / 4 / 100), 100);
-  // tap own land, empty land and a neighbour; double tap a neighbour and press every menu action it offers
+  // hover and click own land and a neighbour (clicking a neighbour starts the war), then right-click it and press every action
   const P = ev('G.S.C[G.S.player]');
-  const nb = ev(`(() => { for (const [o] of G.contacts(G.S.player)) if (o > 0) return o; return 0; })()`);
-  ev(`UI.tap(G.S.C[G.S.player].capital, 400, 300)`);
+  const nb = ev(`(() => { for (const [o] of G.contacts(G.S.player)) if (o > 0 && !G.rel(G.S.player, o).ally) return o; return 0; })()`);
+  ev(`UI.hover(G.S.C[G.S.player].capital, 400, 300)`);
+  ev(`UI.click(G.S.C[G.S.player].capital, 400, 300)`);
   if (nb) {
-    ev(`UI.tap(G.S.C[${nb}].capital, 400, 300)`);
-    ev(`UI.doubleTap(G.S.C[${nb}].capital, 400, 300)`);
+    ev(`UI.hover(G.S.C[${nb}].capital, 400, 300)`);
+    ev(`UI.click(G.S.C[${nb}].capital, 400, 300)`);
+    if (!ev(`G.rel(G.S.player, ${nb}).war`) && ev(`G.S.C[${nb}].alive`)) errors.push(era + ': clicking a neighbour did not start a war');
+    frames(50, 100);
+    ev(`UI.rightClick(G.S.C[${nb}].capital, 400, 300)`);
     const acts = [...w.document.querySelectorAll('#ctx [data-act]')].map((b) => b.dataset.act);
-    if (!acts.length) errors.push(era + ': double tap menu empty');
-    if (acts.includes('m-war')) { click('m-war', nb); ev(`UI.tap(G.S.C[${nb}].capital, 400, 300)`); frames(50, 100); }
-    ev(`UI.doubleTap(G.S.C[${nb}].capital, 400, 300)`);
-    for (const a of ['m-attack', 'm-peace']) if (w.document.querySelector(`#ctx [data-act="${a}"]`)) { click(a, nb); frames(5, 100); ev(`UI.doubleTap(G.S.C[${nb}].capital, 400, 300)`); }
+    if (ev(`G.S.C[${nb}].alive && G.S.owner[G.S.C[${nb}].capital] === ${nb}`) && !acts.length) errors.push(era + ': right-click menu empty');
+    for (const a of ['m-peace', 'm-trade', 'm-ally', 'm-untrade', 'm-unally']) {
+      if (w.document.querySelector(`#ctx [data-act="${a}"]`)) { click(a, nb); frames(5, 100); ev(`UI.rightClick(G.S.C[${nb}].capital, 400, 300)`); }
+    }
   }
   ev(`G.S.C[G.S.player].gold += 1e6`);
-  for (const p of ['dip', 'tech', 'settings']) { click('side', p); frames(3, 100); }
-  click('side', 'tech'); frames(2); click('buyTech', '0'); click('warship'); frames(30, 100);
+  for (const p of ['tech', 'menu']) { click('pop', p); frames(3, 100); }
+  click('pop', 'tech'); frames(2); click('buyTech', '0'); click('warship'); frames(30, 100);
   for (const b of [...w.document.querySelectorAll('[data-act="propYes"]')]) click('propYes', b.dataset.arg);
   frames(30, 100);
   const s = ev(`({ alive: G.S.C[G.S.player].alive, tiles: G.S.C[G.S.player].tiles, t: Math.round(G.S.time), troops: document.getElementById('tb-troops').textContent })`);
   console.log(`${era.padEnd(9)} ${P.name}: ${s.alive ? 'alive' : 'DEAD'}, ${s.tiles} tiles after ${s.t}s, top bar troops ${s.troops}, ${errors.length - before} errors`);
-  click('side', 'settings'); frames(2); click('quit'); frames(3); click('newGame'); frames(3);
+  click('pop', 'menu'); frames(2); click('quit'); frames(3); click('newGame'); frames(3);
 }
 if (errors.length) { console.log('\nERRORS:\n' + [...new Set(errors)].join('\n')); process.exit(1); }
 console.log('UI smoke test passed.');

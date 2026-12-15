@@ -53,14 +53,12 @@ const CONFIG = {
     shipSpeed: 2,
     shipHp: 15,
     maxRoutes: 10,
-    embargoSeconds: 300,
   },
   diplomacy: {
-    truceSeconds: 60,                // after peace, no new war between the two for this long
+    truceSeconds: 60,                // after peace an AI won't restart that war for this long (you can attack any time)
     peaceAskCooldown: 20,
     proposalSeconds: 20,             // AI offers disappear after this long
     maxVisibleProposals: 2,
-    giftShare: 0.2,                  // Gift Gold sends this share of your gold
   },
   // Capital lost to a country more than 1/surrenderRatio times bigger: the AI loser surrenders all its land.
   conquest: { eliminationBonus: 3000, capitalPlunder: 0.25, surrenderRatio: 0.4 },

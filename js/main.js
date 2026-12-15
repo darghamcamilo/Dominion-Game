@@ -16,10 +16,11 @@ const Main = {
     MapView.init(U.byId('map'));
     UI.init();
     MapView.onTap = (cell, x, y) => {
-      if (this.mode === 'game') UI.tap(cell, x, y);
+      if (this.mode === 'game') UI.click(cell, x, y);
       else if (this.mode === 'setup' && cell >= 0) { const k = G.g.cc[cell]; if (k >= 0 && G.cat[k].cells) this.pick(k, false); }
     };
-    MapView.onDoubleTap = (cell, x, y) => { if (this.mode === 'game') UI.doubleTap(cell, x, y); };
+    MapView.onHover = (cell, x, y) => { if (this.mode === 'game') UI.hover(cell, x, y); };
+    MapView.onRightClick = (cell, x, y) => { if (this.mode === 'game') UI.rightClick(cell, x, y); };
     UI.on('newGame', () => this.newGameScreen());
     UI.on('menu', () => this.mainMenu());
     UI.on('era', (id) => { this.ng.era = id; this.ng.k = -1; this.ng.search = ''; this.setEra(id); });
@@ -63,7 +64,7 @@ const Main = {
         <h1>DOMINION</h1>
         <p>Grab land. Make friends. Crush rivals.</p>
         <button class="big-btn primary huge" data-act="newGame">${Icons.svg('play', 22)}New Game</button>
-        <small>Six eras, from Rome to today. Plays on phone and desktop.</small>
+        <small>Six eras, from Rome to today.</small>
       </div>`, 'menu');
     if (!G.S || G.eraId !== this.ng.era) this.setEra(this.ng.era, true);
   },
@@ -101,7 +102,7 @@ const Main = {
     if (center) MapView.centerOnCell(G.cat[k].capital, this.zoomFor(G.cat[k].cells));
     this.renderSetup();
   },
-  zoomFor(tiles) { return U.clamp(55 / Math.sqrt(Math.max(1, tiles)), 1.5, 12) * (window.innerWidth <= 760 ? 1.7 : 1); },
+  zoomFor(tiles) { return U.clamp(55 / Math.sqrt(Math.max(1, tiles)), 1.5, 12); },
 
   renderSetup() {
     const el = U.byId('setup'); if (!el || !G.cat) return;
@@ -114,7 +115,7 @@ const Main = {
         <h4>Era</h4>
         <div class="chips eras">${ERA_ORDER.map((id) => chip('era', id, ERAS[id].name, id === ng.era, ERAS[id].yearLabel)).join('')}</div>
         <p class="blurb">${U.esc(E.blurb)}</p>
-        <h4>Your country <small>pick from the list or tap the map</small></h4>
+        <h4>Your country <small>pick from the list or click the map</small></h4>
         <div class="picked"><span class="swatch" style="background:${x.color}"></span><b>${U.esc(x.name)}</b><small>${size(x.cells)}</small></div>
         <input id="search" type="search" placeholder="Search countries" value="${U.esc(ng.search)}" autocomplete="off">
         <div class="clist" id="clist"></div>
@@ -153,7 +154,7 @@ const Main = {
     const P = G.S.C[G.S.player];
     MapView.centerOnCell(P.capital, this.zoomFor(P.tiles));
     Sound.play('ally');
-    UI.toast('Tap empty land next to you to expand. Double tap a country for options.', 'info');
+    UI.toast('Click empty land to expand. Click any country to attack it. Right-click for alliances and trade.', 'info');
   },
   restart() {
     G.newGame(G.S.startOpts);
