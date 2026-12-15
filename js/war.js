@@ -604,6 +604,7 @@
   });
 
   G.register({
+    load() { G._ord = {}; G._ordV = 0; G._occDirty = false; },
     init(S) {
       G._ord = {}; G._ordV = 0; G._occDirty = false;
       // the era's starting wars

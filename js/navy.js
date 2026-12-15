@@ -557,6 +557,7 @@
 
   // ------------------------------------------------------------------ hooks
   G.register({
+    load(S) { G._cp = null; G._bs = {}; G.computeZones(); },
     init(S) {
       S.navalBattles = S.navalBattles || {};
       for (const f of S.fleets) f.mission = f.mission || 'patrol';

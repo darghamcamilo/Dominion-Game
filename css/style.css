@@ -283,3 +283,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .tech.owned { background: linear-gradient(0deg, rgba(90,170,110,.10), rgba(90,170,110,.10)), var(--paper); border-color: rgba(90,170,110,.45); }
 .tech.active { border-color: #e0a100; box-shadow: 0 0 0 2px rgba(224,161,0,.2); }
 .tech.locked { opacity: .62; }
+
+/* ---------- events, game over ---------- */
+.event-text { font-size: 15px; line-height: 1.5; margin: 6px 0 12px; }
+.gameover { text-align: center; padding: 8px 4px 2px; }
+.gameover h2 { font-size: 30px; margin: 8px 0 6px; letter-spacing: .04em; }
+.gameover.won svg { color: #c99a1b; }
+.gameover.lost svg { color: #9b2d25; }
+.row.slot { justify-content: flex-start; }
+.row.slot b { min-width: 74px; }
+.row.slot small { flex: 1; text-align: left; }

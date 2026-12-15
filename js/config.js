@@ -268,20 +268,6 @@ window.CONFIG = {
     C3: { branch: 'cyber', tier: 4, req: ['C2'], fx: { gridWar: 0.05, cyberAtk: 0.05 } },
   },
 
-  ai: {
-    thinkEveryDays: 30,
-    noWarsBeforeDay: 120,
-    maxConcurrentAiWars: 4,
-    warPowerRatio: { agg: 1.5, opp: 1.3, tra: 2.5, iso: 4 },
-    warRelationMax: { agg: -15, opp: -30, tra: -60, iso: -80 },
-    warChance: { agg: 0.25, opp: 0.15, tra: 0.03, iso: 0.01 },
-    tradeChance: { agg: 0.2, opp: 0.35, tra: 0.6, iso: 0.15 },
-    allianceChance: { agg: 0.1, opp: 0.15, tra: 0.1, iso: 0.05 },
-    proposeToPlayerChance: 0.08,
-    recruitWhenThreatened: 0.15,  // share of current army added when a rival is stronger
-    colonizeChance: 0.2,
-  },
-
   colonize: {
     costPerKkm2: 0.02,            // $B per 1,000 km2 (x eraScale)
     days: 120,
@@ -289,18 +275,48 @@ window.CONFIG = {
     startIntegration: 0.15,
   },
 
-  events: {
-    dailyChancePerCountry: 0.0006,
-    playerDailyChance: 0.004,
-    coupStability: 35,
-    famineFoodBelow: 4,
-    weights: { coup: 1, famine: 1.2, tradeBoom: 1.4, borderIncident: 1.6, rebellion: 1, techBreakthrough: 0.8, scandal: 1 },
-  },
-
-  victory: {
-    gdpShare: 0.35,
-    landShare: 0.30,
-  },
-
   map: { minZoom: 1, maxZoom: 18, labelMinPx: 9 },
+
+  // ------------------------------------------------------------------ AI personalities (js/ai.js)
+  ai: {
+    thinkDays: 30,                // each AI country reconsiders wars, pacts, trade and its army this often
+    warChance: { agg: 0.12, opp: 0.06, tra: 0.01, iso: 0.005 },   // chance per think to start a war when a target qualifies
+    minRatio: { agg: 1.6, opp: 1.4, tra: 2.5, iso: 3 },          // own side strength needed over the target's side
+    unjustChance: { agg: 0.08, opp: 0.03, tra: 0, iso: 0 },        // share of their wars started without a reason
+    eraAggression: { khans: 1.4, conquest: 1.2, napoleon: 1.1, greatwar: 1, ww2: 1, coldwar: 0.35, modern: 0.25 },
+    maxAiWars: 6,                 // AI-started wars running at once, world-wide
+    restYears: 2,                 // after a war ends, wait this long before starting another
+    minStability: 35, maxWeariness: 25,
+    pactChance: { agg: 0.06, opp: 0.08, tra: 0.1, iso: 0.1 },
+    tradeChance: { agg: 0.3, opp: 0.4, tra: 0.8, iso: 0.15 },
+    colonizeChance: { agg: 0.3, opp: 0.2, tra: 0.3, iso: 0.05 },
+    maxAlliances: 3,
+    maxPacts: 5,                  // AI stops signing new treaties past this many (bloc treaties included)
+    warArmyBoost: 1.25,           // AI wants this much more army than at the start while at war
+    recruitReserveYears: 0.1,
+  },
+
+  // ------------------------------------------------------------------ events (js/events.js)
+  events: {
+    // monthly chance per country, before conditions scale it
+    coup: 0.08,                   // x (30 - stability) / 30, only below 30 stability
+    famine: 0.004, famineShortageMult: 4,
+    tradeBoom: 0.006,
+    borderIncident: 0.006,
+    rebellion: 0.04,              // x unrest, only below 25 stability or with restless conquered land
+    breakthrough: 0.012,
+    scandal: 0.006,
+    boom: 0.004,
+    incidentCbDays: 730,
+    playerMult: 5,                // the player's country sees events this much more often (keeps a game lively)
+  },
+
+  // ------------------------------------------------------------------ victory (js/save.js)
+  victory: {
+    gdpShare: 0.35,               // share of world GDP ...
+    landShare: 0.35,              // ... or of all land
+    minGain: 0.08,                // the goal is at least this far above where you started
+    holdDays: 180,                // and must be held this long
+    autosaveDays: 180,
+  },
 };
