@@ -32,7 +32,7 @@ Then open http://localhost:8000. If you see a list of files instead of the game,
 7. **Warship** button builds one warship. It patrols your coast and sinks enemy boats and trade ships.
 8. **Auto attack** keeps your army expanding into the weakest land next to you.
 9. **War bar** at the top shows your troops against all your enemies' troops.
-10. **Tech** (left sidebar): eight upgrades, bought with gold.
+10. **Tech** (left sidebar): eight upgrades, bought with gold. Prices rise with your income, so the top ones stay worth saving for.
 
 Keys: Space pauses, 1 / 2 / 3 set speed.
 
@@ -55,6 +55,19 @@ An era changes only the map, the country list, unit and ship names and art, and 
 
 Every number is in `js/config.js`: troop growth, gold, attack costs, boat and warship stats, trade payouts, tech costs, AI behaviour per difficulty, victory share. Change a number and reload.
 
+Tech price = base cost + some seconds of your current gold income (the `income` value on each tech). Each warship costs 50% more than the last.
+
+## Tests
+
+No browser needed:
+
+```bash
+node tests/sim.js all 20 easy 20     # plays a scripted game in every era for 20 game minutes
+npm install jsdom && node tests/ui.js # clicks through the menus, every era, taps, menus and panels
+```
+
+`tests/sim.js` prints, per era, whether the player survived, their land share and how much gold sat unspent.
+
 ## Files
 
 ```
@@ -72,6 +85,7 @@ js/ui.js          top bar, war bar, sidebar panels, info card, action menu, offe
 js/sound.js       small synthesized sounds (toggle in Settings)
 js/main.js        main menu, New Game screen, game loop
 tools/            builds data/eras/*.js from the source maps
+tests/            headless rules simulation and UI smoke test
 ```
 
 To rebuild the maps:

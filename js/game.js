@@ -545,7 +545,8 @@ const G = {
   },
 
   // ================================================================ tech
-  techCost(c, t) { return CONFIG.tech[t].cost; },
+  // Base price plus some seconds of income, rounded to 100, so a big empire still has to save up.
+  techCost(c, t) { const T = CONFIG.tech[t]; return Math.round((T.cost + (T.income || 0) * this.goldRate(c)) / 100) * 100; },
   buyTech(i, t) {
     const c = this.S.C[i];
     if (c.techs[t]) return { ok: false, why: 'Already researched.' };

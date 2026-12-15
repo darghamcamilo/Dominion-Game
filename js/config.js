@@ -38,7 +38,7 @@ const CONFIG = {
     hp: 25,
   },
   warships: {
-    cost: 2500, costGrowth: 0.35,    // price rises 35% per warship you already have
+    cost: 2500, costGrowth: 0.5,     // price rises 50% per warship you already have
     max: 30,
     hp: 100, damage: 2.2,            // per tick, scaled by navy tech
     range: 3,                        // firing range in tiles
@@ -67,15 +67,16 @@ const CONFIG = {
   victory: { landShare: 0.6, majors: 5 },
 
   // Tech: same 8 effects in every era, only the names change (data/eras.js).
+  // Price = cost + `income` seconds of your current gold income, so upgrades stay worth saving for as you grow.
   tech: [
-    { fx: 'strength', v: 0.15, cost: 4000, text: 'Troops fight 15% harder.' },
-    { fx: 'speed', v: 0.3, cost: 4000, text: 'Attacks advance 30% faster.' },
-    { fx: 'gold', v: 0.25, cost: 5000, text: '+25% gold income.' },
-    { fx: 'navy', v: 0.5, cost: 6000, text: 'Warships 50% stronger.' },
-    { fx: 'growth', v: 0.3, cost: 9000, text: 'Troops regrow 30% faster.' },
-    { fx: 'trade', v: 0.5, cost: 12000, text: 'Trade routes earn 50% more.' },
-    { fx: 'strength', v: 0.25, cost: 20000, text: 'Troops fight 25% harder.' },
-    { fx: 'speed', v: 0.4, cost: 26000, text: 'Attacks advance 40% faster.' },
+    { fx: 'strength', v: 0.15, cost: 4000, income: 10, text: 'Troops fight 15% harder.' },
+    { fx: 'speed', v: 0.3, cost: 4000, income: 15, text: 'Attacks advance 30% faster.' },
+    { fx: 'gold', v: 0.25, cost: 5000, income: 20, text: '+25% gold income.' },
+    { fx: 'navy', v: 0.5, cost: 6000, income: 40, text: 'Warships 50% stronger.' },
+    { fx: 'growth', v: 0.3, cost: 9000, income: 60, text: 'Troops regrow 30% faster.' },
+    { fx: 'trade', v: 0.5, cost: 12000, income: 90, text: 'Trade routes earn 50% more.' },
+    { fx: 'strength', v: 0.25, cost: 20000, income: 150, text: 'Troops fight 25% harder.' },
+    { fx: 'speed', v: 0.4, cost: 26000, income: 200, text: 'Attacks advance 40% faster.' },
   ],
 
   // Government is a label with one small flavor bonus.

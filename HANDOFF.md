@@ -6,6 +6,12 @@ Read this first if you are picking up the work in a new session.
 
 The rewrite is finished, tested and pushed on branch `claude/dominion-game` (draft PR #2 into `main`). Nothing is half-written. The open question is whether to merge PR #2 or play it first.
 
+## Session 2 (Dec 15, 2026)
+
+- Tests are now in the repo: `tests/sim.js` (Node rules sim, every era) and `tests/ui.js` (jsdom click-through of the whole UI, every era). Both pass.
+- Late-game gold (old step 3): tech prices now scale with income (`income` seconds per tech in `js/config.js`), warship price growth 35% to 50%. In 30-minute sims unspent gold dropped from about 150K to 300K down to 20K to 60K, and the top tech is still unbought at 30 minutes.
+- Still open: once all 8 techs are owned, gold builds up again. A real fix is one gold sink; not added because the spec says add one only if Camilo asks.
+
 ## Original goals for the rewrite (from Camilo)
 
 Make it play almost like OpenFront.io: simple, fast, readable, fun in the first 30 seconds. When in doubt, delete a feature. Don't ask questions; decide and list changes. The details:
@@ -81,16 +87,13 @@ The deliverable is code, a README on running it, and a list of what was deleted 
   - Node headless sims for all eras (average tick about 1.5 ms, worst about 35 ms with every country active).
   - Scripted-player survival and win sims.
   - Playwright on desktop and iPhone 13: no page errors, about 60 fps.
-  - Test scripts lived in the old session's scratchpad and are not in the repo.
+  - The first session's test scripts were lost; session 2 added `tests/sim.js` and `tests/ui.js`.
 
 ## Next steps, in order
 
 1. Camilo plays it, on Easy first, then decides on merging PR #2.
 2. Collect his notes and tune `js/config.js`. Every balance number is there.
-3. **Known weak spot:** late-game gold piles up with nothing to spend it on. Options, simplest first:
-   - raise tech or warship costs;
-   - let Gift Gold matter more;
-   - add one gold sink only if he asks (the spec said prefer deleting).
+3. Late-game gold: partly fixed in session 2 (tech scales with income). If he still sees gold piling up, the next options are to let Gift Gold matter more, or add one gold sink if he asks (the spec said prefer deleting).
 4. Optional, only if asked: bring back the Khans and Conquistador eras.
    - Add them to `ERAS` and `ERA_ORDER` in `data/eras.js`.
    - Add them to the `ERAS` list in `tools/build_eras.js` with sources `world_1200` and `world_1500`.

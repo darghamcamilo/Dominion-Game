@@ -313,7 +313,7 @@ const UI = {
   },
   techList() {
     const P = this.P;
-    return `<p class="goal">Buy upgrades with gold. Each one is permanent.</p>` + CONFIG.tech.map((t, i) => {
+    return `<p class="goal">Buy upgrades with gold. Each one is permanent. Prices rise as your income grows.</p>` + CONFIG.tech.map((t, i) => {
       const own = P.techs[i], cost = G.techCost(P, i), top = i >= 6;
       return `<div class="tech ${own ? 'owned' : ''} ${top ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
         ${own ? `<span class="done">${Icons.svg('star', 16)} Owned</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 15)}${U.num(cost)}</button>`}</div>`;

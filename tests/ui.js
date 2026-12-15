@@ -86,7 +86,7 @@ for (const era of ev('ERA_ORDER')) {
   ev(`G.S.C[G.S.player].gold += 1e6`);
   for (const p of ['dip', 'tech', 'settings']) { click('side', p); frames(3, 100); }
   click('side', 'tech'); frames(2); click('buyTech', '0'); click('warship'); frames(30, 100);
-  for (const p of ev('G.S.proposals.map((x) => x.id)')) click('propYes', p);
+  for (const b of [...w.document.querySelectorAll('[data-act="propYes"]')]) click('propYes', b.dataset.arg);
   frames(30, 100);
   const s = ev(`({ alive: G.S.C[G.S.player].alive, tiles: G.S.C[G.S.player].tiles, t: Math.round(G.S.time), troops: document.getElementById('tb-troops').textContent })`);
   console.log(`${era.padEnd(9)} ${P.name}: ${s.alive ? 'alive' : 'DEAD'}, ${s.tiles} tiles after ${s.t}s, top bar troops ${s.troops}, ${errors.length - before} errors`);
