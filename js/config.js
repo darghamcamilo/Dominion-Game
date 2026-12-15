@@ -197,7 +197,23 @@ window.CONFIG = {
     blockadeIncomeLoss: 0.15,     // revenue lost when every home zone is enemy-controlled
     blockadeSupplyRegen: 0.4,     // overseas supply regen kept under blockade
     transportCapacity: 20,        // thousand troops per transport
-    portRequired: true,
+    portRequired: true,           // ships are built in, and return to, zones next to an owned (unoccupied) coastal region
+    subControlWeight: 0.3,
+    subDetectMax: 0.25,           // at best, escorts find this share of submarines in a zone each day
+    subHuntRate: 0.5,             // anti-sub attacks are this effective once a submarine is found        // submarines barely count for holding a zone
+    homeWaterDefense: 1.15,       // defense bonus in your own port zones (coastal batteries)
+    retreatRatio: 0.4,            // patrol fleets withdraw when their side has less than this share of the enemy's power
+    raidScale: 20,                // raid power that takes ~63% of a route's value (before escorts)
+    raidMax: 0.6,                 // most a single zone's raiders can take from a route
+    escortWeight: 2,              // anti-sub power of escorts counts this much against raiders
+    cutRoute: 0.1,                // value a sea route keeps when it runs through enemy-held waters
+    blockadeWarscoreShare: 0.4,   // share of the enemy leader's ports you must hold to earn blockade warscore
+    blockadeStrategyShare: 0.3,   // share of enemy ports held for the Naval Blockade strategy to bite
+    carrierLandingBonus: 0.15,    // landing bonus per carrier group off the beaches
+    slotsPerGdpShare: 120,        // shipyard slots = 1 + coastal share of world GDP x this
+    maxSlots: 10, maxQueue: 12,
+    carrierTech: 'N2',            // tech needed to build capital ships (carriers)
+    aiThinkDays: 7, aiBuildDays: 60,
   },
 
   tech: {

@@ -255,6 +255,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .score span { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink3); }
 .front { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 10px 0; background: var(--paper); }
 .front .row { border: 0; padding: 0 0 6px; }
+.front.on { border-color: #e0a100; box-shadow: 0 0 0 2px rgba(224,161,0,.25); }
+.ships .row > div { flex: 1; min-width: 0; }
+.ships .row small { line-height: 1.5; }
 .front .line small { color: var(--ink2); font-size: 12px; }
 .lbar { height: 8px; border-radius: 6px; background: color-mix(in srgb, var(--bad) 35%, var(--paper2)); overflow: hidden; margin: 2px 0 3px; }
 .lbar i { display: block; height: 100%; background: color-mix(in srgb, var(--good) 75%, #fff); border-right: 2px solid var(--ink); }

@@ -296,7 +296,7 @@
       for (const id of [f.x, f.y]) { const t = this.frontTroops(f, id); this.takeLosses(war, id, t * 0.0015); }
       // blockade strategy: the fleet starves the other side
       for (const [me, them] of [[f.x, f.y], [f.y, f.x]]) {
-        if (f.strat[me] === 'blockade' && this.navalEdge(me, them) > 1.2) f.supply[them] = Math.max(0, f.supply[them] - 6);
+        if (f.strat[me] === 'blockade' && (this.blockading ? this.blockading(me, them) : this.navalEdge(me, them) > 1.2)) f.supply[them] = Math.max(0, f.supply[them] - 6);
       }
       f.last = { day: this.S.day, text: `Standoff: both sides dig in. Skirmishes only.`, winner: null, r: 1 };
     },
@@ -618,7 +618,7 @@
         for (const f of war.fronts) {
           for (const id of [f.x, f.y]) {
             const C = G.c(id), enemy = f.x === id ? f.y : f.x, st = CONFIG.strategies[f.strat[id]];
-            let regen = f.type === 'overseas' ? w.supplyRegenOverseas * (G.seaSupplyMult ? G.seaSupplyMult(id, enemy) : 1) : w.supplyRegenLand;
+            let regen = f.type === 'overseas' ? w.supplyRegenOverseas * (G.seaSupplyMult ? G.seaSupplyMult(id, enemy, f) : 1) : w.supplyRegenLand;
             const efx = G.c(enemy).fx || {}, fx = C.fx || {};
             regen *= 1 - Math.max(0, (efx.cyberAtk || 0) - (fx.cyberDef ? 0.05 : 0));
             const onMySoil = (f.x === id && f.L < 0) || (f.y === id && f.L > 0) || f.L === 0;
@@ -627,7 +627,6 @@
             f.supply[id] = U.clamp(f.supply[id] + regen - use, 0, 100);
             const cap = 70 + G.gov(C).morale + (fx.morale || 0);
             if (f.morale[id] < cap) f.morale[id] = Math.min(cap, f.morale[id] + w.moraleRegen);
-            if (f.strat[id] === 'blockade' && G.navalEdge(id, enemy) > 1.2) war.blockade[G.sideOf(war, id)]++;
           }
           if ((S.day + f.id.length) % w.battleEveryDays === 0) G.battle(war, f);
         }

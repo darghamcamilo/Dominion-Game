@@ -510,30 +510,52 @@ const MapView = {
     for (const zid in byZone) {
       const z = SEA_ZONES.zones.find((q) => q.id === zid); if (!z) continue;
       const [wx, wy] = U.proj(z.anchor[0], z.anchor[1]);
-      let [x, y] = this.toScreen(wx, wy);
-      const list = byZone[zid].sort((a, b) => (a.owner === P ? -1 : 1));
-      const maxShow = this.mode === 'naval' ? 6 : 4;
-      list.slice(0, maxShow).forEach((f, i) => {
-        const c = G.c(f.owner); if (!c) return;
-        const n = U.sum(Object.values(f.ships));
-        const label = (f.owner === P ? '' : c.name.slice(0, 3).toUpperCase() + ' ') + Math.round(n);
-        ctx.font = "600 11px 'Fredoka', system-ui, sans-serif";
+      const [x, y] = this.toScreen(wx, wy);
+      // own fleets one by one (they take orders); other navies summed per country
+      const own = byZone[zid].filter((f) => f.owner === P).map((f) => ({ f, owner: P, n: G.fleetSize(f), port: f.port }));
+      const other = {};
+      for (const f of byZone[zid]) {
+        if (f.owner === P) continue;
+        const o = other[f.owner] = other[f.owner] || { f, owner: f.owner, n: 0, port: true };
+        o.n += G.fleetSize(f); o.port = o.port && !!f.port;
+      }
+      let items = own.concat(Object.values(other).sort((a, b) => (G.atWarWith(P, b.owner) - G.atWarWith(P, a.owner)) || b.n - a.n));
+      const max = this.mode === 'naval' ? 5 : 3;
+      let more = 0;
+      if (items.length > max) { more = items.length - (max - 1); items = items.slice(0, max - 1); }
+      const rows = items.length + (more ? 1 : 0), gap = 23;
+      const y0 = y - (rows - 1) * gap / 2;
+      ctx.font = "600 11px 'Fredoka', system-ui, sans-serif";
+      items.forEach((it, i) => {
+        const f = it.f, c = G.c(it.owner); if (!c) return;
+        const label = (it.owner === P ? '' : c.name.slice(0, 3).toUpperCase() + ' ') + Math.round(it.n);
         const w = ctx.measureText(label).width + 30, h = 20;
-        const bx = x - w / 2, by = y - h / 2 + i * 23;
+        const bx = x - w / 2, by = y0 + i * gap - h / 2;
+        const enemy = G.atWarWith && G.atWarWith(P, it.owner);
         ctx.save();
+        if (it.port) ctx.globalAlpha = 0.6;
         ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 2;
         this.roundRect(ctx, bx, by, w, h, 10);
-        ctx.fillStyle = f.owner === P ? '#fdf3d0' : (G.atWarWith && G.atWarWith(P, f.owner) ? '#f6d2cd' : '#f3f1ea'); ctx.fill();
+        ctx.fillStyle = it.owner === P ? '#fdf3d0' : (enemy ? '#f6d2cd' : '#f3f1ea'); ctx.fill();
         ctx.shadowColor = 'transparent';
         ctx.lineWidth = f === this.selectedFleet ? 3 : 1.5;
-        ctx.strokeStyle = f === this.selectedFleet ? '#e0a100' : this.darken(c.color, 0.45); ctx.stroke();
+        ctx.strokeStyle = f === this.selectedFleet ? '#e0a100' : this.darken(c.color, 0.45);
+        if (it.port) ctx.setLineDash([3, 2]);
+        ctx.stroke(); ctx.setLineDash([]);
         ctx.beginPath(); ctx.arc(bx + 11, by + 10, 6, 0, 7); ctx.fillStyle = c.color; ctx.fill(); ctx.strokeStyle = this.darken(c.color, 0.5); ctx.lineWidth = 1; ctx.stroke();
         Icons.drawAnchor(ctx, bx + 11, by + 10, 4.5, this.darken(c.color, 0.7));
         ctx.fillStyle = '#2b2b2b'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, bx + 21, by + 10.5);
-        if (f.move) { ctx.fillStyle = '#2b6cb0'; ctx.beginPath(); ctx.moveTo(bx + w - 2, by + 10); ctx.lineTo(bx + w + 6, by + 10); ctx.lineTo(bx + w + 2, by + 6); ctx.fill(); }
+        if (f.move && it.owner === P) { ctx.fillStyle = '#2b6cb0'; ctx.beginPath(); ctx.moveTo(bx + w - 2, by + 10); ctx.lineTo(bx + w + 6, by + 10); ctx.lineTo(bx + w + 2, by + 6); ctx.fill(); }
+        if (G.S.navalBattles && G.S.navalBattles[zid] && G.S.navalBattles[zid].owners.includes(it.owner)) this.drawSwords(ctx, bx + w + 4, by + 2, 0.55);
         ctx.restore();
         this.fleetHits.push({ x: bx, y: by, w, h, fleet: f });
       });
+      if (more) {
+        const label = `+${more} more`, w = ctx.measureText(label).width + 16, by = y0 + items.length * gap - 9;
+        ctx.save(); this.roundRect(ctx, x - w / 2, by, w, 18, 9); ctx.fillStyle = 'rgba(253,246,227,.9)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(60,50,30,.4)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = '#4a4030'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x, by + 9.5); ctx.restore();
+      }
     }
     // movement arrow of selected fleet
     const sf = this.selectedFleet;

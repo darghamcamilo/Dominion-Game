@@ -155,20 +155,23 @@ const G = {
 
   createStartFleets(c, navy) {
     const types = ['transport', 'destroyer', 'cruiser', 'submarine', 'carrier'];
-    const zoneCount = {};
-    for (const r of this.owned[c.id]) for (const z of this.R[r].zones) zoneCount[z] = (zoneCount[z] || 0) + 1;
-    const main = this.R[c.id] && this.R[c.id].zones.length ? this.R[c.id].zones : Object.keys(zoneCount);
-    const zones = [...new Set(main.concat(Object.keys(zoneCount)))];
+    // fleets are based where the coastal economy is (home waters first)
+    const w = {};
+    for (const r of this.owned[c.id]) for (const z of this.R[r].zones) w[z] = (w[z] || 0) + this.S.regions[r].gdp * (r === c.home ? 3 : 1) / this.R[r].zones.length;
+    const zones = Object.keys(w).sort((a, b) => w[b] - w[a]);
     const total = navy.reduce((a, b) => a + b, 0);
-    const split = zones.length >= 2 && total >= 20 ? 2 : 1;
+    const split = Math.min(zones.length, total >= 60 ? 3 : total >= 20 ? 2 : 1);
+    const shares = [[1], [0.55, 0.45], [0.5, 0.3, 0.2]][split - 1];
+    const names = split === 1 ? ['Home Fleet'] : ['First Fleet', 'Second Fleet', 'Third Fleet'];
+    const left = navy.slice();
     for (let i = 0; i < split; i++) {
       const ships = {};
       types.forEach((t, k) => {
-        const n = navy[k];
-        ships[t] = split === 1 ? n : (i === 0 ? Math.ceil(n * 0.55) : Math.floor(n * 0.45));
+        const n = i === split - 1 ? left[k] : Math.round(navy[k] * shares[i]);
+        left[k] -= n;
+        if (n > 0) ships[t] = n;
       });
-      this.S.fleets.push({ id: 'F' + this.S.nextId++, owner: c.id, zone: zones[i], ships, mission: 'patrol', move: null,
-        name: split === 1 ? 'Home Fleet' : (i === 0 ? 'First Fleet' : 'Second Fleet') });
+      if (Object.keys(ships).length) this.S.fleets.push({ id: 'F' + this.S.nextId++, owner: c.id, zone: zones[i], ships, mission: 'patrol', move: null, name: names[i] });
     }
   },
 

@@ -227,7 +227,7 @@ UI.tab({
   render() {
     const P = G.P, b = P.lastBudget || G.budget(P);
     const names = { tax: 'Taxes', defense: 'Defense budget', trade: 'Trade deals', tribute: 'Tribute in', territories: 'Territories',
-      army: 'Army upkeep', navy: 'Navy upkeep', supply: 'War supply', interest: 'Debt interest', tributeOut: 'Tribute out', reparations: 'Reparations', reparationsIn: 'Reparations in', building: 'Shipyards' };
+      army: 'Army upkeep', navy: 'Navy upkeep', supply: 'War supply', interest: 'Debt interest', tributeOut: 'Tribute out', reparations: 'Reparations', reparationsIn: 'Reparations in', building: 'Shipyards', blockade: 'Blockade losses' };
     const rows = (o, sign) => Object.entries(o).filter(([, v]) => Math.abs(v) > 1e-9).map(([k, v]) =>
       `<tr><td>${names[k] || k}</td><td class="${sign}">${sign === 'neg' ? '−' : '+'}${U.money(v)}</td><td class="dim">${U.money(v * 365)}/yr</td></tr>`).join('');
     let html = UI.section('Daily budget', `<table class="budget">${rows(b.rev, 'pos')}${rows(b.exp, 'neg')}
