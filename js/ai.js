@@ -9,6 +9,7 @@ const AI = {
     const crowd = Math.max(1, S.C.length / 25); // with many AIs each one talks less often
     if (S.time >= c.next.dip) { c.next.dip = S.time + A.diplomacyEvery * crowd * (0.6 + Math.random() * 0.8); this.diplomacy(c); }
     if (c.coast.size && c.warships < Math.min(10, 1 + c.tiles / 2500) && c.gold > G.warshipCost(c) * 3) G.buildWarship(c.i);
+    this.coalition(c);
     if (fill < A.attackAt) return;
     const mine = S.attacks.filter((a) => a.from === c.i);
     if (mine.length >= 2) return;
@@ -40,6 +41,18 @@ const AI = {
       S.searches--;
       c.next.naval = S.time + A.navalSearchEvery * crowd * (0.7 + Math.random() * 0.6);
       this.naval(c, troops);
+    }
+  },
+
+  // The bigger the player, the more an ally of the player's enemy is tempted to join the war (mild).
+  coalition(c) {
+    const S = G.S, P = S.player, share = G.worldShare(P), A = CONFIG.ai;
+    if (share < A.coalitionShare || S.time < S.D.protectSeconds) return;
+    const r = G.rel(c.i, P);
+    if (r.war || r.ally || S.time < r.truce) return;
+    if (!G.allies(c.i).some((x) => G.rel(x, P).war)) return;
+    if (Math.random() < A.coalitionJoin * share * 3 * S.D.attackPlayer && G.declareWar(c.i, P)) {
+      G.landAttack(c.i, P, Math.floor(c.troops * 0.3 * S.D.playerShare), null);
     }
   },
 
@@ -102,6 +115,10 @@ const AI = {
     const S = G.S, D = S.D, c = S.C[me], o = S.C[from];
     const player = G.isPlayer(from);
     const op = player ? c.opinion : 0;
+    if (player && (kind === 'ally' || kind === 'trade') && S.time < c.distrust) return false;
+    // AIs that both border a big player band together
+    const P = S.player, big = G.worldShare(P) >= CONFIG.ai.coalitionShare;
+    const threat = !player && big && G.contacts(me).has(P) && G.contacts(from).has(P) ? 0.35 : 0;
     if (kind === 'trade') {
       if (G.routesOf(me) >= (player ? CONFIG.trade.maxRoutes : CONFIG.ai.maxTradeRoutes)) return false;
       return Math.random() < (player ? D.acceptTrade : 0.7) + op * 0.3;
@@ -109,7 +126,7 @@ const AI = {
     if (kind === 'ally') {
       if (G.allies(me).length >= CONFIG.ai.maxAlliances + (player ? 1 : 0)) return false;
       const sharedEnemy = G.atWar(me).some((e) => G.rel(from, e).war);
-      return Math.random() < (player ? D.acceptAlly : 0.35) + op * 0.4 + (sharedEnemy ? 0.3 : 0);
+      return Math.random() < (player ? D.acceptAlly - (big ? 0.15 : 0) : 0.35) + op * 0.4 + (sharedEnemy ? 0.3 : 0) + threat;
     }
     if (kind === 'peace') {
       const r = G.rel(me, from);
@@ -126,8 +143,14 @@ const AI = {
     const S = G.S, P = S.player;
     const others = S.C.filter((x) => x && x.alive && x.i !== c.i);
     if (!others.length) return;
-    const o = U.pick(others), r = G.rel(c.i, o.i);
-    if (r.war) return;
+    let o = U.pick(others);
+    // when the player is big, AIs next to the player look for partners who also border the player
+    if (G.worldShare(P) >= CONFIG.ai.coalitionShare && G.contacts(c.i).has(P) && Math.random() < 0.6) {
+      const fr = others.filter((x) => x.i !== P && !G.rel(c.i, x.i).ally && G.contacts(x.i).has(P));
+      if (fr.length) { o = U.pick(fr); if (G.allies(c.i).length < CONFIG.ai.maxAlliances + 1) { G.propose(c.i, o.i, 'ally'); return; } }
+    }
+    const r = G.rel(c.i, o.i);
+    if (r.war || S.time < (r.embargo || 0)) return;
     if (o.i === P) {
       if (S.time - S.lastAiOffer < CONFIG.ai.proposeToPlayerEvery) return;
       S.lastAiOffer = S.time;

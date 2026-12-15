@@ -1,8 +1,8 @@
-// Map: vector coastlines + a territory raster (one pixel per tile), ships, labels. Smooth zoom/pan, mouse input.
+// Map: vector coastlines + a territory raster (one pixel per tile), ships, labels, event animations. Smooth zoom/pan, mouse and touch input.
 const MapView = {
   canvas: null, ctx: null, dpr: 1, w: 0, h: 0, fit: 1,
   view: { scale: 1, ox: 0, oy: 0 }, goal: null, dirty: true,
-  onTap: null, onHover: null, onRightClick: null,
+  onTap: null, onDoubleTap: null, onPan: null,
   THEMES: {
     parchment: { bg: '#2a2219', oceanA: '#c4d6c8', oceanB: '#9ebfb2', wave: 'rgba(70,100,90,.16)', rim: '#4b3c2b', outline: '#4a3a29',
       shadow: 'rgba(58,40,20,.35)', label: '#2f2418', halo: 'rgba(250,242,222,.92)', grat: 'rgba(80,90,70,.16)', land: '#eee3c8', dot: 'rgba(120,100,70,.28)' },
@@ -151,37 +151,93 @@ const MapView = {
     return G.nearestCell(c, (n) => g.region[n] >= 0, 1);
   },
 
-  // Mouse only: left click acts, left drag pans, wheel zooms, right click opens the country menu, hover shows a tooltip.
+  // Mouse and touch: tap acts, double tap (or right click) opens the round menu, drag pans, wheel zooms.
   bindInput() {
     const c = this.canvas;
-    let drag = null;
+    let drag = null, lastTap = null;
     const pos = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = pos(e); this.zoomAt(x, y, Math.exp(-e.deltaY * 0.0022), true); }, { passive: false });
     c.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      c.setPointerCapture(e.pointerId);
+      try { c.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or already released pointer */ }
       const [x, y] = pos(e);
       drag = { x, y, ox: this.view.ox, oy: this.view.oy, moved: false };
     });
     c.addEventListener('pointermove', (e) => {
-      const [x, y] = pos(e);
-      if (drag) {
-        const dx = x - drag.x, dy = y - drag.y;
-        if (!drag.moved && Math.hypot(dx, dy) > 5) { drag.moved = true; if (this.onHover) this.onHover(-1); }
-        if (drag.moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
-        return;
-      }
-      if (this.onHover) this.onHover(this.cellAtScreen(x, y), x, y);
+      if (!drag) return;
+      const [x, y] = pos(e), dx = x - drag.x, dy = y - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) > 6) { drag.moved = true; if (this.onPan) this.onPan(); }
+      if (drag.moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
     });
     c.addEventListener('pointerup', (e) => {
       if (e.button !== 0 || !drag) return;
-      const [x, y] = pos(e);
-      c.style.cursor = '';
-      if (!drag.moved && this.onTap) this.onTap(this.cellAtScreen(x, y), x, y);
-      drag = null;
+      const [x, y] = pos(e), moved = drag.moved;
+      c.style.cursor = ''; drag = null;
+      if (moved) return;
+      const now = performance.now(), cell = this.cellAtScreen(x, y);
+      if (lastTap && now - lastTap.t < 450 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
+        lastTap = null;
+        if (this.onDoubleTap) this.onDoubleTap(cell, x, y);
+      } else {
+        lastTap = { t: now, x, y };
+        if (this.onTap) this.onTap(cell, x, y);
+      }
     });
-    c.addEventListener('pointerleave', () => { if (!drag && this.onHover) this.onHover(-1); });
-    c.addEventListener('contextmenu', (e) => { e.preventDefault(); const [x, y] = pos(e); if (this.onRightClick) this.onRightClick(this.cellAtScreen(x, y), x, y); });
+    c.addEventListener('pointercancel', () => { drag = null; });
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); const [x, y] = pos(e); if (this.onDoubleTap) this.onDoubleTap(this.cellAtScreen(x, y), x, y); });
+  },
+
+  // ---------------------------------------------------------------- map animations (events are shown, not written)
+  fx: [],
+  effect(kind, at, data) {
+    let cell = data.cell != null ? data.cell : -1;
+    if (cell < 0 && at > 0 && G.S && G.S.C[at]) cell = G.S.C[at].label.c;
+    const dur = { flip: 2000, war: 1700, peace: 1700, ally: 1500, unally: 1400, gold: 1800, sink: 1100 }[kind] || 1300;
+    this.fx.push({ kind, cell, data, t0: performance.now(), dur, color: at > 0 && G.S && G.S.C[at] ? G.S.C[at].color : '#888' });
+    this.dirty = true;
+  },
+  drawEffects(ctx) {
+    if (!this.fx.length) return;
+    const now = performance.now(), g = G.g;
+    this.fx = this.fx.filter((f) => now - f.t0 < f.dur);
+    for (const f of this.fx) {
+      const p = (now - f.t0) / f.dur;
+      let x, y;
+      if (f.data.gx != null) [x, y] = this.gridScreen(f.data.gx, f.data.gy);
+      else if (f.cell >= 0) [x, y] = this.cellScreen(f.cell);
+      else continue;
+      const fade = p < 0.8 ? 1 : (1 - p) / 0.2, rise = -18 * Math.min(1, p * 2);
+      ctx.save(); ctx.globalAlpha = Math.max(0, fade);
+      const pop = Math.min(1, p * 6) * (1 + 0.15 * Math.sin(Math.min(1, p * 6) * Math.PI));
+      switch (f.kind) {
+        case 'flip': {
+          // expanding ring in the winner's colour, then the flag flips from loser to winner
+          ctx.lineWidth = 4; ctx.strokeStyle = f.data.to; ctx.globalAlpha = Math.max(0, 1 - p) * 0.9;
+          ctx.beginPath(); ctx.arc(x, y, 10 + p * 70, 0, 7); ctx.stroke(); ctx.globalAlpha = Math.max(0, fade);
+          const flip = Math.cos(Math.min(1, p * 3.5) * Math.PI);
+          Draw.flag(ctx, x, y + rise, 32 * pop, flip >= 0 ? f.data.from : f.data.to, Math.abs(flip), now);
+          if (f.data.mine) Draw.coins(ctx, x, y + rise, p);
+          break;
+        }
+        case 'war': Draw.flag(ctx, x, y + rise, 24 * pop, '#d2402f', 1, now); Draw.swords(ctx, x + 16, y + rise - 30, 11 * pop); break;
+        case 'peace': Draw.flag(ctx, x, y + rise, 24 * pop, '#ffffff', 1, now); break;
+        case 'ally': Draw.flag(ctx, x, y + rise, 22 * pop, '#3c9a58', 1, now); Draw.badge(ctx, x + 16, y + rise - 30, 10 * pop, '#3c9a58', 'plus'); break;
+        case 'unally': Draw.flag(ctx, x, y + rise, 22 * pop, '#8b919a', 1, now); Draw.badge(ctx, x + 16, y + rise - 30, 10 * pop, '#cf4538', 'x'); break;
+        case 'trade': case 'gift': Draw.coin(ctx, x, y + rise * 1.5, 13 * pop); break;
+        case 'untrade': Draw.coin(ctx, x, y + rise, 13 * pop); Draw.badge(ctx, x + 11, y + rise - 11, 8 * pop, '#cf4538', 'x'); break;
+        case 'embargo': Draw.badge(ctx, x, y + rise, 14 * pop, '#cf4538', 'minus'); break;
+        case 'troops': Draw.badge(ctx, x, y + rise, 13 * pop, '#3c9a58', 'arrow'); break;
+        case 'no': Draw.badge(ctx, x, y + rise, 12 * pop, '#8b919a', 'x'); break;
+        case 'gold': Draw.coin(ctx, x, y - 30 + rise * 2, 14 * pop); MapView.text(ctx, '+' + U.num(f.data.amount), x, y - 52 + rise * 2, 15, '#7a5600', 'rgba(255,248,220,.95)', 700); break;
+        case 'sink': {
+          ctx.strokeStyle = f.data.good ? '#ffffff' : '#cf4538'; ctx.lineWidth = 2.5;
+          for (let k = 0; k < 2; k++) { ctx.beginPath(); ctx.arc(x, y, 4 + (p + k * 0.3) * 22, 0, 7); ctx.stroke(); }
+          break;
+        }
+      }
+      ctx.restore();
+    }
+    this.dirty = true;
   },
 
   // ---------------------------------------------------------------- drawing
@@ -223,6 +279,8 @@ const MapView = {
     this.drawShips(ctx);
     this.drawLabels(ctx);
     this.dirty = false;
+    this.drawEffects(ctx);
+    if (typeof UI !== 'undefined' && Main.mode === 'game') UI.follow();
   },
   // Ocean, coasts and empty land: only redrawn when the view moves.
   renderBase() {
@@ -358,5 +416,48 @@ const Ships = {
     }
     if (firing) { ctx.fillStyle = '#ffcf4a'; ctx.beginPath(); ctx.arc(s * 1.5, -s * 0.4, s * 0.35, 0, 7); ctx.fill(); }
     ctx.restore();
+  },
+};
+
+// Small canvas drawings for map animations.
+const Draw = {
+  flag(ctx, x, y, s, color, width, t) {
+    const w = s * Math.max(0.08, width), h = s * 0.62, wave = Math.sin(t / 120) * s * 0.06;
+    ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, s * 0.09); ctx.strokeStyle = '#3b2f22';
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - s * 1.25); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, y - s * 1.2);
+    ctx.quadraticCurveTo(x + w * 0.5, y - s * 1.2 - wave, x + w, y - s * 1.2 + wave * 0.5);
+    ctx.lineTo(x + w, y - s * 1.2 + h + wave * 0.5);
+    ctx.quadraticCurveTo(x + w * 0.5, y - s * 1.2 + h - wave, x, y - s * 1.2 + h);
+    ctx.closePath();
+    ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = Math.max(1.5, s * 0.06); ctx.strokeStyle = 'rgba(30,25,20,.75)'; ctx.stroke();
+  },
+  coin(ctx, x, y, r) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = '#f2c230'; ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.16); ctx.strokeStyle = '#9a6b00'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, r * 0.6, 0, 7); ctx.strokeStyle = 'rgba(154,107,0,.6)'; ctx.lineWidth = Math.max(1, r * 0.1); ctx.stroke();
+  },
+  coins(ctx, x, y, p) {
+    for (let k = 0; k < 6; k++) {
+      const a = -Math.PI / 2 + (k - 2.5) * 0.45, d = 20 + p * 46;
+      this.coin(ctx, x + Math.cos(a) * d, y - 20 + Math.sin(a) * d + p * p * 40, 6);
+    }
+  },
+  swords(ctx, x, y, s) {
+    ctx.lineCap = 'round'; ctx.strokeStyle = '#2b2722'; ctx.lineWidth = Math.max(2, s * 0.22);
+    ctx.beginPath(); ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s); ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s); ctx.stroke();
+  },
+  badge(ctx, x, y, r, color, mark) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, r * 0.22);
+    const k = r * 0.45;
+    ctx.beginPath();
+    if (mark === 'x') { ctx.moveTo(x - k, y - k); ctx.lineTo(x + k, y + k); ctx.moveTo(x + k, y - k); ctx.lineTo(x - k, y + k); }
+    else if (mark === 'plus') { ctx.moveTo(x - k, y); ctx.lineTo(x + k, y); ctx.moveTo(x, y - k); ctx.lineTo(x, y + k); }
+    else if (mark === 'minus') { ctx.moveTo(x - k * 1.3, y); ctx.lineTo(x + k * 1.3, y); }
+    else if (mark === 'arrow') { ctx.moveTo(x - k, y); ctx.lineTo(x + k, y); ctx.moveTo(x + k * 0.2, y - k * 0.8); ctx.lineTo(x + k, y); ctx.lineTo(x + k * 0.2, y + k * 0.8); }
+    ctx.stroke();
   },
 };

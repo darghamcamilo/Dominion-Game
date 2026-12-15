@@ -3,15 +3,17 @@ const CONFIG = {
   grid: { cols: 1100 },              // map tiles across the world; rows follow the projection
   tickMs: 100,                       // one simulation tick = 0.1 game seconds
   maxTicksPerFrame: 8,
-  speeds: [1, 2, 4],
+  speeds: [1, 2, 4, 8],
 
   troops: {
     base: 2500,                      // every country can hold at least this many
     perWeight: 22,                   // max troops per unit of land weight (population-weighted tiles)
-    growth: 0.035,                   // share of max troops regrown per second when empty (slows as you fill up)
+    growth: 0.005,                   // share of max troops regrown per second when empty (slows as you fill up)
+    lateGame: { alive: 3, growth: 1.8 }, // when 3 or fewer rivals are left, your troops regrow 1.8x faster
     startShare: 0.55,                // troops at game start, as share of max
     playerStartFloor: 0.7,           // the player starts at least this full
     overflowDecay: 0.02,             // per second, troops above max (after losing land) bleed off
+    far: { start: 150, range: 600, max: 0.4 }, // player only: land over `start` tiles from your capital adds up to 40% fewer troops
   },
   gold: {
     perWeight: 0.55,                 // gold per second = perWeight * landWeight^exponent
@@ -21,15 +23,20 @@ const CONFIG = {
   attack: {
     minTroops: 50,
     neutralCost: 6,                  // troops to take one tile of empty land (times tile weight)
-    defenseBonus: 1.25,              // defenders fight better than attackers
+    defenseBonus: 1.5,              // defenders fight better than attackers
     defenderLoss: 0.6,               // defender troops lost per tile, as share of the attacker's cost
     minTileCost: 2,
-    capitalMult: 15,                 // a capital tile is this much harder to take
+    capitalMult: 15,                 // a capital tile is this much harder to take...
+    capitalArmy: 1,                  // ...and costs at least this share of the defender's whole army
     smallCountryTiles: 600,          // countries smaller than this defend better...
     smallCountryBonus: 0.6,          // ...up to +60% for the tiniest
-    speed: 0.5,                      // tiles taken per tick = speed * sqrt(frontier)
+    speed: 0.3,                      // tiles taken per tick = speed * sqrt(frontier) * troop-ratio factor
     neutralSpeed: 1.4,               // empty land is grabbed faster
     clickBias: 0.04,                 // how strongly an attack pushes toward the tile you tapped
+    takeoverBias: 0.6,               // Take over: how hard the attack drives straight at the capital
+    ratioExp: 0.8, ratioMin: 0.3, ratioMax: 3, // front speed = (your attack / their troops)^0.8, clamped: 3x troops rolls through
+    conscript: 0.05,                 // each enemy tile you take adds this share of its troop value to your army at once
+    conscriptNeutral: 0.08,          // same for empty land
     plunder: 0.5,                    // share of the loser's gold-per-tile you take with each tile
   },
   boats: {
@@ -57,12 +64,15 @@ const CONFIG = {
   diplomacy: {
     truceSeconds: 60,                // after peace an AI won't restart that war for this long (you can attack any time)
     peaceAskCooldown: 20,
-    proposalSeconds: 20,             // AI offers disappear after this long
-    maxVisibleProposals: 2,
+    proposalSeconds: 15,             // AI offer bubbles disappear after this long
+    maxVisibleProposals: 3,
+    distrustSeconds: 180,            // after you break an alliance, nearby AIs refuse your offers this long
+    giftShare: 0.2,                  // Gift sends this share of your gold
+    embargoSeconds: 300,
   },
-  // Capital lost to a country more than 1/surrenderRatio times bigger: the AI loser surrenders all its land.
-  conquest: { eliminationBonus: 3000, capitalPlunder: 0.25, surrenderRatio: 0.4 },
-  victory: { landShare: 0.6, majors: 5 },
+  // Taking a capital annexes the whole country. Countries cut down to a scrap (mergeTiles or mergeShare of their start) are annexed too.
+  // Conquest bonus = eliminationBonus + their gold + bonusSeconds of your income.
+  conquest: { eliminationBonus: 3000, bonusSeconds: 20, mergeTiles: 12, mergeShare: 0.03 },
 
   // Tech: same 8 effects in every era, only the names change (data/eras.js).
   // Price = cost + `income` seconds of your current gold income, so upgrades stay worth saving for as you grow.
@@ -91,13 +101,13 @@ const CONFIG = {
   // playerWarGap = seconds between any two AI war declarations on you, playerShare = share of troops an AI sends at you,
   // playerRatio = how much stronger than you an AI must be before it attacks.
   difficulty: {
-    easy: { name: 'Easy', growth: 0.85, strength: 0.9, aggression: 0.18, attackPlayer: 0.25, protectSeconds: 300,
+    easy: { name: 'Easy', growth: 0.85, strength: 0.9, aggression: 0.18, attackPlayer: 0.25, protectSeconds: 300, playerCapital: 2, playerGrowth: 1.4, playerStrength: 1.15,
       acceptAlly: 0.85, acceptTrade: 0.92, acceptPeace: 0.6, techEvery: 40, minRatio: 2,
       playerWarGap: 300, playerShare: 0.5, playerRatio: 1.5 },
-    normal: { name: 'Normal', growth: 1, strength: 1, aggression: 0.45, attackPlayer: 0.6, protectSeconds: 240,
+    normal: { name: 'Normal', growth: 1, strength: 1, aggression: 0.45, attackPlayer: 0.6, protectSeconds: 240, playerCapital: 1.4, playerGrowth: 1.1, playerStrength: 1.05,
       acceptAlly: 0.6, acceptTrade: 0.75, acceptPeace: 0.4, techEvery: 25, minRatio: 1.3,
       playerWarGap: 150, playerShare: 0.8, playerRatio: 1.2 },
-    hard: { name: 'Hard', growth: 1.15, strength: 1.1, aggression: 1, attackPlayer: 1, protectSeconds: 150,
+    hard: { name: 'Hard', growth: 1.15, strength: 1.1, aggression: 1, attackPlayer: 1, protectSeconds: 150, playerCapital: 1, playerGrowth: 1, playerStrength: 1,
       acceptAlly: 0.4, acceptTrade: 0.55, acceptPeace: 0.25, techEvery: 15, minRatio: 1.1,
       playerWarGap: 75, playerShare: 1, playerRatio: 1 },
   },
@@ -112,6 +122,8 @@ const CONFIG = {
     proposeToPlayerEvery: 45,
     maxAlliances: 2,
     maxTradeRoutes: 4,               // AI-to-AI routes per AI (keeps the seas readable)
+    coalitionShare: 0.1,             // once you hold this share of the world, AIs near you ally against you...
+    coalitionJoin: 0.03,             // ...and an ally of your enemy may join the war (chance per think, times your share x 3)
   },
   aiCountOptions: [10, 20, 40, 0],   // 0 = every country on the map
   defaultAiCount: 20,

@@ -1,148 +1,100 @@
 # Dominion
 
-A fast, simple real-time conquest game in the browser. Pick an era and a country, grab empty land, make friends, crush rivals. Fun in the first 30 seconds. Desktop only: mouse and keyboard.
-
-No build step, no backend, no install. Plain HTML, CSS and JavaScript.
+A fast real-time conquest game in the browser. Pick an era and a country, then conquer the world. Plain HTML, CSS and JavaScript: no install, no server.
 
 ## Run it
 
-Double-click `index.html`. It works straight from the file, no server needed.
-
-If you prefer a local server, run it **inside the game folder**:
+Double-click `index.html`. Or serve the folder (run this **inside** the game folder):
 
 ```bash
-cd Dominion-Game
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open http://localhost:8000. If you see a list of files instead of the game, the server was started in the wrong folder.
+Then open http://localhost:8000.
 
 ## How to play
 
-1. **Main menu → New Game.** Pick an era, then your country from the list or by clicking the map. Choose how many AI countries and a difficulty (Easy is the default). Press Start.
-2. **Click empty land** next to your border to claim it. Your troops spread out and take it.
-3. **Click any country** that isn't your ally to attack it. There is no separate Declare War step: the first click starts the war.
-4. **Hover** over a country to see its name, troops, gold and whether it is your ally, neutral or at war.
-5. **Right-click** a country for diplomacy: Ally or Cancel alliance, Trade or Cancel trade, and Ask for peace when you are at war.
-6. **The slider** at the bottom sets how many of your troops each attack uses (10% to 100%). More troops than the defender wins. Better tech gives a small edge.
-7. **Across water**, clicking a coastline sends a boat with your troops automatically. You need a coastline of your own.
-8. **Warship** builds one warship. It patrols your coast and sinks enemy boats and trade ships.
-9. **Auto attack** keeps your army expanding into the weakest land next to you.
-10. **War bar** under the top bar shows your troops against all your enemies' troops.
-11. **Tech** (top bar): eight upgrades, bought with gold. Prices rise with your income, so the top ones stay worth saving for.
-12. **Menu** (gear, top bar): pause, sound, restart, main menu and your victory progress.
+| Do this | What happens |
+|---|---|
+| Tap empty land | Your troops claim it |
+| Tap a country | A small tag: flag, name, troops, gold, relation dot (green ally, grey neutral, red enemy) |
+| Tap enemy land | Attack: your troops push in and capture it |
+| Double tap a country (or right-click) | A round menu of icons around that spot |
+| Bottom slider | How many of your troops each attack uses (10% to 100%) |
+| Lightning button | Auto attack: your army keeps taking the weakest land next to you |
+| Ship button | Build a warship (it guards your coast and sinks enemy boats and trade ships) |
+| Speed buttons | Pause, 1x, 2x, 4x, 8x (keys: Space, 1 to 4) |
+| Flask / gear | Tech upgrades / pause, sound, restart, main menu |
 
-Mouse: left click acts, left drag pans, scroll zooms, right click opens the diplomacy menu. Keys: Space pauses, 1 / 2 / 3 set speed.
+**Round menu.** Icons only; hover (or long press on touch) shows the name.
 
-**Win** by holding 60% of the world's land, or by outlasting the five biggest AI countries. You lose when you have no land left.
+| Situation | Icons |
+|---|---|
+| Neutral | handshake (ally), coin (trade), crossed swords (declare war), gift |
+| Allied | broken handshake (cancel alliance), coin (trade), arrow (send troops), swords (war, asks one confirm tap) |
+| Trading | crossed coin (cancel trade), no-entry sign (embargo) |
+| Enemy | swords (attack), crown (take over), white flag (ask for peace) |
+
+Green means friendly, red hostile, gold money.
+
+**Take over** (crown) sends your troops straight at that country's capital and keeps reinforcing until it falls or you tap the crown again.
+
+**Capitals.** When a country's capital falls to you, the whole country becomes yours at once, with a flag flip and a gold bonus. If your capital falls, you lose.
+
+**AI offers** (ally, trade, peace) pop up as bubbles above the country. Tap the check or the X. They vanish after 15 seconds.
+
+**Win** when every other country is gone. The globe in the top bar shows how much of the world you hold.
 
 ## Eras
 
-| Era | Map | Flavour |
-|---|---|---|
-| Ancient World | 100 AD | Warriors, triremes, War Elephants |
-| Napoleonic Wars | 1805 | Soldiers, ships of the line, Grand Battery |
-| World War I | 1914 | Infantry, dreadnoughts, Tanks and Fighter Planes |
-| World War II | 1939 | Troops, destroyers, Bombers and Fighter Planes |
-| Cold War | 1962 | Missile cruisers, Jet Fighters, Attack Helicopters |
-| Modern Day | 2026 | Destroyers, container ships, Strike Drones and Drone Swarms |
+Ancient (100 AD), Napoleonic (1805), World War I, World War II, Cold War, Modern. Only the map, names, ship art and tech names change; the rules are the same.
 
-An era changes only the map, the country list, unit and ship names and art, and the tech names. The rules are the same everywhere.
+## Balance and tests
 
-## Balance
-
-Every number is in `js/config.js`: troop growth, gold, attack costs, boat and warship stats, trade payouts, tech costs, AI behaviour per difficulty, victory share. Change a number and reload.
-
-Tech price = base cost + some seconds of your current gold income (the `income` value on each tech). Each warship costs 50% more than the last.
-
-## Tests
-
-No browser needed:
+Every number is in `js/config.js`.
 
 ```bash
-node tests/sim.js all 20 easy 20     # plays a scripted game in every era for 20 game minutes
-npm install jsdom && node tests/ui.js # clicks through the menus, every era, map clicks, right-click menus and dropdowns
-```
-
-`tests/sim.js` prints, per era, whether the player survived, their land share and how much gold sat unspent.
-
-## Files
-
-```
-index.html        page shell
-css/style.css     all styling (desktop)
-data/eras.js      era names, units, ships, tech names, featured countries
-data/eras/*.js    era maps (generated by tools/build_eras.js)
-js/config.js      every balance number
-js/util.js        helpers and the map projection
-js/grid.js        map tiles, coastlines, sea pathfinding
-js/game.js        rules: troops, gold, attacks, boats, warships, trade, diplomacy, capitals, victory
-js/ai.js          AI countries
-js/map.js         map drawing, ships, labels, zoom/pan, mouse input
-js/ui.js          top bar + Tech/Menu dropdowns, war bar, tooltip, right-click menu, offers, toasts
-js/sound.js       small synthesized sounds (toggle in Settings)
-js/main.js        main menu, New Game screen, game loop
-tools/            builds data/eras/*.js from the source maps
-tests/            headless rules simulation and UI smoke test
-```
-
-To rebuild the maps:
-
-```bash
-node tools/build_eras.js <natural-earth-110m-countries.geojson> <historical-basemaps-geojson-dir>
+node tests/sim.js all 20 easy 20      # scripted game in every era, no browser
+npm install jsdom && node tests/ui.js  # clicks through menus, taps, double taps and every round-menu button in every era
 ```
 
 ## Credits
 
-- Modern borders: [Natural Earth](https://www.naturalearthdata.com/), public domain.
-- Historical borders: [historical-basemaps](https://github.com/aourednik/historical-basemaps) by André Ourednik, GPL-3.0. The derived files in `data/eras/` carry that licence.
+Modern borders: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Historical borders: [historical-basemaps](https://github.com/aourednik/historical-basemaps) by André Ourednik (GPL-3.0); the files in `data/eras/` carry that licence.
 
-## Latest changes (simpler version)
+## What changed in this version
 
-**Deleted**
-- The phone layout and touch controls (pinch zoom, double tap). The game is desktop only.
-- The Declare War step: clicking a country attacks it and starts the war.
-- Your truce after peace: you can attack again at once (AIs still wait 60 seconds).
-- The left sidebar, the Diplomacy list, the info card and the double-tap menu.
-- Gift Gold, Send Troops and Embargo.
-
-**Changed**
-- Tech and Menu are dropdowns in the top bar.
-- Country info is a hover tooltip.
-- Diplomacy is a right-click menu with at most two buttons.
-- Toasts sit just above the bottom bar.
-
-## The big rewrite (previous version)
-
-**Deleted**
-- Treasury, income, stability, war weariness and reputation bars.
-- Regime, Economy, Resources, Country, Trade, War Room, Admiralty and Event log panels.
-- Supply, morale, terrain, per-front strategies, casus belli, reparations, vassals and peace-term screens.
-- Tariffs, route planning, sea zones, chokepoints, fleet orders and five ship classes.
-- The 27-tech prerequisite tree, research timers and tech diffusion.
-- Random events (coups, famines and so on).
-- Save and load. Games are meant to last 10 to 30 minutes.
-- The Age of the Khans and Conquistador eras (the new era list is Ancient, 1805, 1914, 1939, 1962, Modern).
-
-**Changed**
-- The map is now a grid of about 150,000 land tiles. Territory grows and shrinks tile by tile instead of whole countries changing hands.
-- Only two numbers matter: troops and gold. Both grow from your land and its population.
-- Government is a label picked at the start with one small bonus.
-- War is click to attack, with a troop slider, an Auto attack toggle and a war bar.
-- Boats, trade ships and warships move on the map.
-- One tech list of eight upgrades per era.
-- AI difficulty: Easy, Normal, Hard.
-- New Ancient World era (year 100).
+- **Round icon menu** on double tap (and right-click), color coded, one tap per action, a confirm tap only for war on an ally. Gift, Send troops and Embargo are back as icons.
+- **No words in the game screen.**
+  - The top bar is icons and numbers: troops, gold, world control %, speed.
+  - Tapping a country shows a tiny tag.
+  - AI offers are bubbles on the map.
+  - Events (war, peace, alliances, trade, conquests, sunk ships) are map animations.
+  - Failed actions show an icon ping where you tapped.
+  - The text toasts, tooltip and right-click word menu are gone.
+- **Easier conquest:**
+  - Front speed scales with your troop ratio (3x rolls through, close fights crawl).
+  - Captured land adds troops at once.
+  - New Take Over (crown) attack.
+  - A capital that falls to you annexes the whole country, with a gold bonus.
+  - Scraps of countries (under 12 tiles or 3% of their start) are annexed automatically.
+- **Mild obstacles as you grow:**
+  - Your land far from your capital adds fewer troops (up to 40% less).
+  - Past 10% of the world, AIs next to you ally with each other, and allies of your enemies may join wars against you.
+  - Breaking an alliance makes nearby AIs refuse your alliance and trade offers for 3 minutes.
+- **Win** by eliminating everyone (was 60% of the land). Victory screen with an animated crown.
+- **8x speed.**
+- **Pacing:**
+  - Troops regrow more slowly, defenders are tougher, and a capital costs the defender's whole army.
+  - Your troops regrow 1.8x faster once 3 or fewer rivals remain.
+  - On Easy your troops regrow 40% faster and fight 15% harder.
+- **Touch:** tap, double tap and long press work on touch screens. The layout is still desktop-first.
 
 ## Assumptions
 
-- **Empty land**: with fewer AIs than countries, the countries not in play become empty land anyone can grab. "All" plays every country on the map.
-- **Ports**: any coastline counts as a port. No separate port building.
-- **Capitals**: losing your capital ends that war and your capital moves inland. An AI that loses its capital to a country more than 2.5 times its size surrenders all its land. The player never surrenders this way; you only lose when your last tile falls.
-- **Truce**: after peace an AI won't restart that war for 60 seconds. You can attack again whenever you like.
-- **Boats** can land on empty land or on any country that isn't your ally (that starts the war). Up to 3 boats at sea at once.
-- **Trade** without a sea route (landlocked countries) still pays, overland, with no ship to sink.
-- **Easy** AIs wait 5 minutes before they may attack you, leave at least 5 minutes between wars on you, never pile on while you are already at war, and send half their usual army. Hard AIs grow faster and fight harder.
-- **Map**: the world does not wrap at the date line. A boat from Asia to the Americas sails the long way round.
-- **Sizes and strength** come from rough population estimates, so big empires start strong and small countries need allies.
-- **Fonts** load from Google Fonts. Offline, the game falls back to system fonts.
+- **Declaring war:** a single tap on a neutral country now only shows its tag. You start a war with the swords icon. Tapping enemy land (already at war) attacks straight away. Otherwise every tap would start a war.
+- **Annexing capitals:** the whole-country annex applies when you win or lose a capital. When one AI takes another AI's capital, that war ends and the loser's capital moves inland. This stops AIs from merging into a few giants that small players can never beat. Scraps still merge for everyone.
+- **Allies:** you can attack an ally only through the swords icon, which asks for one confirm tap and cancels the alliance first.
+- **Game length:** scripted test players conquered the world on Easy in about 8 minutes (British Empire 1939), 14 (Brazil today) and 16 (Rome). A human plays slower, so I expect roughly 15 to 30 minutes from a big or mid-sized start. Small starts (Poland 1939) are much harder and can take longer than 40 minutes.
+- **Flags:** a flag is a flag icon in the country's colour (there are no real flag images).
+- **AI offer limit:** at most 3 offer bubbles show at once.

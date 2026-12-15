@@ -111,7 +111,7 @@ const G = {
         ai, alive: true, tiles: 0, weight: 0, sx: 0, sy: 0, troops: 0, gold: 0, techs: CONFIG.tech.map(() => false),
         capital: x.capital, border: new Set(), coast: new Set(), coastArr: [], warships: 0, boats: 0, away: 0, fx: {},
         label: { c: x.capital, size: 0 }, opinion: (U.hash(x.id + 'op') - 0.5) * 0.4, aggr: 0.6 + U.hash(x.id + 'ag') * 0.8,
-        next: { think: 0, naval: 0, dip: 0, tech: 0 }, goldRate: 0 };
+        next: { think: 0, naval: 0, dip: 0, tech: 0 }, goldRate: 0, farW: 0, distrust: 0, startTiles: 0 };
       idxOfK[x.k] = c.i; C.push(c); return c;
     };
     add(cat[opt.player], false);
@@ -121,7 +121,7 @@ const G = {
     this.S = {
       C, owner, D, diffId: opt.difficulty || 'easy', time: 0, ticks: 0, speed: 1, paused: false, player: 1,
       rel: new Map(), attacks: [], ships: [], routes: [], proposals: [], nextProposal: 1, share: 0.3, gameOver: null,
-      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, majors: [],
+      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, takeover: 0,
     };
     for (let c = 0; c < g.N; c++) { const o = owner[c]; if (o > 0) this.gain(C[o], c); }
     for (let c = 0; c < g.N; c++) if (owner[c] > 0) this.updBorder(c);
@@ -132,14 +132,20 @@ const G = {
       if (!c.ai) c.troops = Math.max(c.troops, this.maxTroops(c) * CONFIG.troops.playerStartFloor);
       c.gold = this.goldRate(c) * CONFIG.gold.startSeconds;
       c.coastArr = [...c.coast];
+      c.startTiles = c.tiles;
       c.next.think = 2 + (c.i % 20) * 0.1;
     }
-    this.S.majors = C.filter((c) => c && c.ai).sort((a, b) => b.weight - a.weight).slice(0, CONFIG.victory.majors).map((c) => c.i);
     this.updateLabels();
   },
 
-  gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
-  lose(c, cell) { const g = this.g; c.tiles--; c.weight -= g.weight[cell]; c.sx -= cell % g.cols; c.sy -= (cell / g.cols) | 0; c.border.delete(cell); if (g.coast[cell]) c.coast.delete(cell); },
+  gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.farW += this.farLoss(c, cell); c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
+  lose(c, cell) { const g = this.g; c.tiles--; c.weight -= g.weight[cell]; c.farW -= this.farLoss(c, cell); c.sx -= cell % g.cols; c.sy -= (cell / g.cols) | 0; c.border.delete(cell); if (g.coast[cell]) c.coast.delete(cell); },
+  // Player only: land far from the capital grows fewer troops (a mild brake on huge empires).
+  farLoss(c, cell) {
+    if (c.ai) return 0;
+    const F = CONFIG.troops.far, d = this.cellDist(cell, c.capital);
+    return d <= F.start ? 0 : this.g.weight[cell] * Math.min(F.max, (d - F.start) / F.range);
+  },
 
   // A tile is a border tile if any land neighbour has a different owner.
   updBorder(cell) {
@@ -162,7 +168,8 @@ const G = {
     if (old > 0) {
       const L = S.C[old];
       if (L.tiles === 0) S.pending.push(['dead', old, o]);
-      else if (cell === L.capital) S.pending.push(['capital', old, o]);
+      else if (o > 0 && L.tiles <= Math.max(CONFIG.conquest.mergeTiles, L.startTiles * CONFIG.conquest.mergeShare)) S.pending.push(['annex', old, o]);
+      else if (o > 0 && cell === L.capital) S.pending.push([this.isPlayer(o) || this.isPlayer(old) ? 'annex' : 'capital', old, o]);
     }
   },
 
@@ -173,19 +180,20 @@ const G = {
     const gv = CONFIG.governments[c.gov]; if (gv) fx[gv.fx] += gv.v;
     c.fx = fx;
   },
-  maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * c.weight) * (1 + c.fx.maxTroops); },
+  maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * (c.weight - c.farW)) * (1 + c.fx.maxTroops); },
   goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold); },
-  atk(c) { return (1 + c.fx.strength) * (c.ai ? this.S.D.strength : 1); },
+  atk(c) { return (1 + c.fx.strength) * (c.ai ? this.S.D.strength : this.S.D.playerStrength); },
   def(c) {
     const A = CONFIG.attack;
     const small = 1 + A.smallCountryBonus * Math.max(0, 1 - c.tiles / A.smallCountryTiles);
-    return (1 + c.fx.strength) * (1 + c.fx.defense) * A.defenseBonus * small * (c.ai ? this.S.D.strength : 1);
+    return (1 + c.fx.strength) * (1 + c.fx.defense) * A.defenseBonus * small * (c.ai ? this.S.D.strength : this.S.D.playerStrength);
   },
   // Troops away on attacks and boats count against the cap, so you cannot bank troops by attacking.
   economy(c, dt) {
     const T = CONFIG.troops, max = this.maxTroops(c), total = c.troops + c.away;
     if (total < max) {
-      const rate = T.growth * (1 + c.fx.growth) * (c.ai ? this.S.D.growth : 1);
+      const late = !c.ai && this.S.aliveAI <= T.lateGame.alive ? T.lateGame.growth : 1;
+      const rate = T.growth * (1 + c.fx.growth) * (c.ai ? this.S.D.growth : late * this.S.D.playerGrowth);
       c.troops += Math.min(max - total, rate * max * dt * Math.max(0.04, 1 - total / max));
     } else if (c.troops > max) c.troops -= (c.troops - max) * T.overflowDecay * dt;
     c.goldRate = this.goldRate(c);
@@ -211,8 +219,7 @@ const G = {
     r.war = true; r.warStart = S.time; r.tilesAtStart = { [a]: S.C[a].tiles, [b]: S.C[b].tiles };
     if (r.route) this.cancelTrade(a, b, true);
     S.C[b].opinion -= 0.4;
-    if (this.isPlayer(b)) this.note(`${this.name(a)} declared war on you!`, 'bad', 'war');
-    else if (this.isPlayer(a)) this.note(`You declared war on ${this.name(b)}.`, 'bad', 'war');
+    if (this.isPlayer(a) || this.isPlayer(b)) this.event('war', this.isPlayer(a) ? b : a, 'war');
     return true;
   },
   makePeace(a, b, why) {
@@ -220,28 +227,53 @@ const G = {
     if (!r.war) return;
     r.war = false; r.truce = S.time + CONFIG.diplomacy.truceSeconds;
     for (const at of S.attacks) if ((at.from === a && at.to === b) || (at.from === b && at.to === a)) { S.C[at.from].troops += at.troops; at.troops = 0; at.dead = true; }
-    if (this.isPlayer(a) || this.isPlayer(b)) {
-      const other = this.isPlayer(a) ? b : a;
-      this.note(why === 'capital' ? `War with ${this.name(other)} is over: a capital fell. Both keep what they hold.` : `Peace with ${this.name(other)}.`, 'good', 'peace');
-    }
+    if (this.isPlayer(a) || this.isPlayer(b)) this.event('peace', this.isPlayer(a) ? b : a, 'peace');
+    if (this.S.takeover && (this.S.takeover === a || this.S.takeover === b) && (this.isPlayer(a) || this.isPlayer(b))) this.S.takeover = 0;
   },
   ally(a, b) {
     const r = this.rel(a, b); if (r.war) return false;
     r.ally = true;
-    if (this.isPlayer(a) || this.isPlayer(b)) this.note(`Allied with ${this.name(this.isPlayer(a) ? b : a)}.`, 'good', 'ally');
+    if (this.isPlayer(a) || this.isPlayer(b)) this.event('ally', this.isPlayer(a) ? b : a, 'ally');
     return true;
   },
   cancelAlliance(a, b) {
     const r = this.rel(a, b); if (!r.ally) return;
     r.ally = false; this.S.C[b].opinion -= 0.3;
-    if (this.isPlayer(a)) this.note(`Alliance with ${this.name(b)} cancelled.`, 'info');
-    else if (this.isPlayer(b)) this.note(`${this.name(a)} cancelled your alliance.`, 'bad');
+    if (this.isPlayer(a)) { this.event('unally', b); this.betrayal(b); }
+    else if (this.isPlayer(b)) this.event('unally', a);
+  },
+  // Breaking an alliance: AIs near you or near the betrayed refuse your alliance and trade offers for a while.
+  betrayal(victim) {
+    const S = this.S, near = new Set([...this.contacts(S.player).keys(), ...this.contacts(victim).keys(), victim]);
+    for (const o of near) if (o > 0 && o !== S.player && S.C[o].alive) S.C[o].distrust = S.time + CONFIG.diplomacy.distrustSeconds;
+  },
+  gift(a, b) {
+    const A = this.S.C[a], B = this.S.C[b], amt = Math.floor(A.gold * CONFIG.diplomacy.giftShare);
+    if (amt < 1) return false;
+    A.gold -= amt; B.gold += amt;
+    B.opinion = Math.min(1, B.opinion + Math.min(0.5, amt / (B.goldRate * 60 + 1)));
+    this.event('gift', b, 'trade');
+    return true;
+  },
+  sendTroopsTo(a, b, share) {
+    const A = this.S.C[a], amt = Math.floor(A.troops * share);
+    if (amt < 1 || !this.rel(a, b).ally) return false;
+    A.troops -= amt; this.S.C[b].troops += amt;
+    this.event('troops', b, 'ally');
+    return true;
+  },
+  embargo(a, b) {
+    const r = this.rel(a, b);
+    this.cancelTrade(a, b, true);
+    r.embargo = this.S.time + CONFIG.diplomacy.embargoSeconds;
+    this.S.C[b].opinion -= 0.3;
+    this.event('embargo', b);
   },
 
   // ================================================================ trade
   startTrade(a, b) {
     const S = this.S, r = this.rel(a, b), A = S.C[a], B = S.C[b];
-    if (r.war || r.route) return false;
+    if (r.war || r.route || S.time < (r.embargo || 0)) return false;
     if (this.routesOf(a) >= CONFIG.trade.maxRoutes || this.routesOf(b) >= CONFIG.trade.maxRoutes) return false;
     let path = null;
     if (A.coast.size && B.coast.size) {
@@ -253,7 +285,7 @@ const G = {
     const len = path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
     const route = { a, b, path, len, t: CONFIG.trade.interval * 0.5, dir: 0 };
     r.route = route; S.routes.push(route);
-    if (this.isPlayer(a) || this.isPlayer(b)) this.note(`Trade route with ${this.name(this.isPlayer(a) ? b : a)} ${path ? 'opened' : 'opened overland'}.`, 'good', 'trade');
+    if (this.isPlayer(a) || this.isPlayer(b)) this.event('trade', this.isPlayer(a) ? b : a, 'trade');
     return true;
   },
   routesOf(i) { let n = 0; for (const r of this.S.routes) if (r.a === i || r.b === i) n++; return n; },
@@ -263,7 +295,7 @@ const G = {
     const route = r.route; r.route = null;
     S.routes = S.routes.filter((x) => x !== route);
     for (const s of S.ships) if (s.route === route) s.dead = true;
-    if (!quiet && (this.isPlayer(a) || this.isPlayer(b))) this.note(`Trade with ${this.name(this.isPlayer(a) ? b : a)} stopped.`, 'info');
+    if (!quiet && (this.isPlayer(a) || this.isPlayer(b))) this.event('untrade', this.isPlayer(a) ? b : a);
   },
   payout(route, side) {
     const T = CONFIG.trade, c = this.S.C[side];
@@ -315,16 +347,16 @@ const G = {
   // Can country i attack the tile? Returns { ok, why, mode: 'land' | 'boat', target }.
   canAttack(i, cell) {
     const S = this.S, o = S.owner[cell];
-    if (o < 0) return { ok: false, why: 'That is water.' };
-    if (o === i) return { ok: false, why: 'That is your land.' };
+    if (o < 0) return { ok: false, why: 'That is water.', code: 'water' };
+    if (o === i) return { ok: false, why: 'That is your land.', code: 'own' };
     if (o > 0) {
       const r = this.rel(i, o);
-      if (r.ally) return { ok: false, why: `${this.name(o)} is your ally.` };
+      if (r.ally) return { ok: false, why: `${this.name(o)} is your ally.`, code: 'ally' };
     }
     // Attacking someone you are not at war with simply starts the war.
     const declare = o > 0 && !this.rel(i, o).war;
     if (this.landReach(i, cell, o, 5000)) return { ok: true, mode: 'land', target: o, declare };
-    if (!S.C[i].coast.size) return { ok: false, why: 'No sea route: you have no coastline.' };
+    if (!S.C[i].coast.size) return { ok: false, why: 'No sea route: you have no coastline.', code: 'sea' };
     return { ok: true, mode: 'boat', target: o, declare };
   },
   sendTroops(i, share) { const c = this.S.C[i]; return Math.floor(c.troops * share); },
@@ -332,8 +364,8 @@ const G = {
   attack(i, cell, troops) {
     const chk = this.canAttack(i, cell);
     if (!chk.ok) return chk;
-    if (troops < CONFIG.attack.minTroops) return { ok: false, why: 'Not enough troops.' };
-    if (chk.declare && !this.declareWar(i, chk.target)) return { ok: false, why: `Can't attack ${this.name(chk.target)} right now.` };
+    if (troops < CONFIG.attack.minTroops) return { ok: false, why: 'Not enough troops.', code: 'troops' };
+    if (chk.declare && !this.declareWar(i, chk.target)) return { ok: false, why: `Can't attack ${this.name(chk.target)} right now.`, code: 'no' };
     if (chk.mode === 'boat') return this.launchBoat(i, cell, troops);
     this.landAttack(i, chk.target, troops, cell);
     return { ok: true, mode: 'land', target: chk.target };
@@ -357,14 +389,16 @@ const G = {
     const B = this.S.C[to];
     const dens = B.troops / Math.max(1, B.weight);
     let cost = Math.max(K.minTileCost, dens * w) * this.def(B) / this.atk(A);
-    if (cell === B.capital) cost *= K.capitalMult;
+    // A capital is defended by a real share of the whole army: you need a bigger force there, not just a lucky spearhead.
+    if (cell === B.capital) cost = Math.max(cost * K.capitalMult, B.troops * K.capitalArmy * this.def(B) / this.atk(A)) * (B.ai ? 1 : this.S.D.playerCapital);
     return cost;
   },
   pickCell(at) {
     const cands = at.cands, own = this.S.owner, g = this.g;
     let best = -1, bs = -Infinity;
     const picks = [];
-    for (let s = 0; s < 6 && cands.length; s++) {
+    const samples = at.takeover ? 18 : 6, bias = at.takeover ? CONFIG.attack.takeoverBias : CONFIG.attack.clickBias;
+    for (let s = 0; s < samples && cands.length; s++) {
       const k = (Math.random() * cands.length) | 0;
       if (picks.includes(k)) continue;
       picks.push(k);
@@ -375,7 +409,7 @@ const G = {
       if (own[c] !== at.to || (c !== at.landing && !this.touchesAt(c, at.from))) { bad.push(k); continue; }
       let n = 0; Grid.each4(g, c, (x) => { if (own[x] === at.from) n++; });
       let s = n + Math.random() * 0.8;
-      if (at.aimI >= 0) s -= Math.hypot((c % g.cols) - at.aimI, ((c / g.cols) | 0) - at.aimJ) * CONFIG.attack.clickBias;
+      if (at.aimI >= 0) s -= Math.hypot((c % g.cols) - at.aimI, ((c / g.cols) | 0) - at.aimJ) * bias;
       if (s > bs) { bs = s; best = k; }
     }
     const res = best >= 0 ? cands[best] : -1;
@@ -390,7 +424,10 @@ const G = {
       if (at.dead) continue;
       const A = S.C[at.from];
       if (!A.alive || (at.to > 0 && (!S.C[at.to].alive || !this.rel(at.from, at.to).war))) { if (A.alive) A.troops += at.troops; at.dead = true; continue; }
-      let n = Math.ceil(K.speed * Math.sqrt(at.cands.length) * (1 + A.fx.speed) * (at.to === 0 ? K.neutralSpeed : 1));
+      // More troops than the defender = faster front (3x rolls through, close fights crawl).
+      const ratio = at.to === 0 ? K.neutralSpeed : U.clamp(Math.pow(at.troops / Math.max(1, S.C[at.to].troops), K.ratioExp), K.ratioMin, K.ratioMax);
+      if (at.takeover && at.to > 0) { const cap = S.C[at.to].capital; at.aimI = cap % this.g.cols; at.aimJ = (cap / this.g.cols) | 0; }
+      let n = Math.ceil(K.speed * Math.sqrt(at.cands.length) * (1 + A.fx.speed) * ratio);
       let tries = n * 3;
       while (n > 0 && tries-- > 0 && at.cands.length) {
         const cell = this.pickCell(at);
@@ -403,6 +440,8 @@ const G = {
           B.troops = Math.max(0, B.troops - (B.troops / Math.max(1, B.weight)) * this.g.weight[cell] * K.defenderLoss);
           const pl = B.gold / Math.max(1, B.tiles) * K.plunder; B.gold -= pl; A.gold += pl;
         }
+        const room = this.maxTroops(A) - A.troops - A.away;
+        if (room > 0) A.troops += Math.min(room, CONFIG.troops.perWeight * this.g.weight[cell] * (at.to > 0 ? K.conscript : K.conscriptNeutral));
         this.setOwner(cell, at.from);
         if (cell === at.landing) at.landing = -1;
         Grid.each4(this.g, cell, (x) => { if (own[x] === at.to) at.cands.push(x); });
@@ -410,7 +449,6 @@ const G = {
       }
       if (!at.cands.length || at.troops <= 0) {
         if (at.troops > 0) A.troops += at.troops;
-        if (at.spent && this.isPlayer(at.from) && at.to > 0) this.note(`Your attack on ${this.name(at.to)} ran out of troops.`, 'info');
         at.dead = true;
       }
     }
@@ -420,12 +458,12 @@ const G = {
   // ================================================================ ships
   launchBoat(i, cell, troops) {
     const S = this.S, A = S.C[i], g = this.g, own = S.owner;
-    if (A.boats >= CONFIG.boats.maxPerCountry) return { ok: false, why: `You already have ${CONFIG.boats.maxPerCountry} boats at sea.` };
+    if (A.boats >= CONFIG.boats.maxPerCountry) return { ok: false, why: `You already have ${CONFIG.boats.maxPerCountry} boats at sea.`, code: 'boats' };
     const o = own[cell];
     let land = g.coast[cell] ? cell : this.nearestCell(cell, (c) => g.coast[c] && own[c] === o, 25);
-    if (land < 0) return { ok: false, why: 'Tap closer to their coast to land by sea.' };
+    if (land < 0) return { ok: false, why: 'Tap closer to their coast to land by sea.', code: 'sea' };
     const path = Grid.waterPath(g, Grid.waterAround(g, land), (c) => this.waterTouches(c, i), 60000);
-    if (!path) return { ok: false, why: 'No sea route there.' };
+    if (!path) return { ok: false, why: 'No sea route there.', code: 'sea' };
     A.troops -= troops; A.boats++;
     S.ships.push({ kind: 'boat', owner: i, troops, path, rev: false, pos: 0, hp: CONFIG.boats.hp, speed: CONFIG.boats.speed, target: land });
     if (typeof Sound !== 'undefined' && this.isPlayer(i)) Sound.play('attack');
@@ -496,15 +534,14 @@ const G = {
     if (s.kind === 'boat') S.C[s.owner].boats--;
     if (s.kind === 'war') S.C[s.owner].warships--;
     const name = s.kind === 'war' ? this.E.ships.war : s.kind === 'boat' ? this.E.ships.boat : this.E.ships.trade;
-    if (this.isPlayer(s.owner)) this.note(`${this.name(by)} sank your ${name.toLowerCase()}.`, 'bad');
-    else if (this.isPlayer(by)) this.note(`You sank a ${this.name(s.owner)} ${name.toLowerCase()}.`, 'good', 'capture');
+    if (this.isPlayer(s.owner) || this.isPlayer(by)) { const [x, y] = this.shipPos(s); this.event('sink', -1, this.isPlayer(by) ? 'capture' : null, { gx: x, gy: y, good: this.isPlayer(by), name }); }
   },
   boatArrive(s) {
     const S = this.S, i = s.owner, A = S.C[i], t = s.target, o = S.owner[t];
     A.boats--;
     if (o === i) { A.troops += s.troops; return; }
-    if (o > 0 && !this.rel(i, o).war) { A.troops += s.troops; if (this.isPlayer(i)) this.note('Landing called off: no longer at war.', 'info'); return; }
-    const at = { from: i, to: o, troops: s.troops, cands: [t], landing: t, aimI: -1, aimJ: -1 };
+    if (o > 0 && !this.rel(i, o).war) { A.troops += s.troops; return; }
+    const at = { from: i, to: o, troops: s.troops, cands: [t], landing: t, aimI: -1, aimJ: -1, takeover: !!s.takeover };
     S.attacks.push(at);
   },
   warshipMove(w) {
@@ -581,7 +618,8 @@ const G = {
     if (S.gameOver && !S.gameOver.watch) return;
     S.time += dt; S.ticks++;
     S.searches = 1; // expensive AI sea searches allowed this tick (keeps frames smooth with 150+ AIs)
-    for (const c of S.C) if (c) c.away = 0;
+    let alive = 0; for (const c of S.C) if (c) { c.away = 0; if (c.alive && c.ai) alive++; }
+    S.aliveAI = alive;
     for (const a of S.attacks) S.C[a.from].away += a.troops;
     for (const sh of S.ships) if (sh.kind === 'boat') S.C[sh.owner].away += sh.troops;
     for (const c of S.C) if (c && c.alive) this.economy(c, dt);
@@ -593,6 +631,7 @@ const G = {
     const P = S.C[S.player];
     if (P.alive && P.autoAttack && S.ticks % 20 === 0) this.autoAttack(P);
     if (S.ticks % 30 === 0) this.updateLabels();
+    if (S.ticks % 10 === 5) this.takeoverTick();
     if (S.ticks % 10 === 0) {
       for (const c of S.C) if (c && c.alive) c.coastArr = c.coast.size ? [...c.coast] : [];
       this.checkEnd();
@@ -606,25 +645,23 @@ const G = {
       const [kind, l, w] = S.pending.shift();
       const L = S.C[l];
       if (kind === 'dead' && L.alive && L.tiles === 0) this.eliminate(l, w);
-      else if (kind === 'capital' && L.alive && L.tiles > 0 && S.owner[L.capital] !== l) this.capitalLost(l, w);
+      else if (kind === 'annex' && L.alive && L.tiles > 0 && w > 0 && S.C[w].alive) this.annex(l, w);
+      else if (kind === 'capital' && L.alive && L.tiles > 0 && S.owner[L.capital] !== l) this.capitalMoved(l, w);
     }
   },
-  // Losing the capital ends the war. An AI less than half the winner's size surrenders all its land.
-  capitalLost(l, w) {
-    const S = this.S, L = S.C[l];
-    if (w > 0 && L.ai && L.tiles < S.C[w].tiles * CONFIG.conquest.surrenderRatio) { this.surrender(l, w); return; }
-    if (w > 0) { const pl = L.gold * CONFIG.conquest.capitalPlunder; L.gold -= pl; S.C[w].gold += pl; }
-    L.capital = this.interiorCell(l);
-    if (this.isPlayer(w)) { this.note(`You captured the capital of ${L.name}!`, 'good', 'capture'); }
-    else if (this.isPlayer(l)) this.note(`${this.name(w)} captured your capital! Your government moved.`, 'bad', 'war');
-    if (w > 0 && this.rel(l, w).war) this.makePeace(l, w, 'capital');
-  },
-  surrender(l, w) {
+  // Capital taken (or only a scrap of land left): the whole country flips to the winner at once.
+  annex(l, w) {
     const S = this.S, own = S.owner, L = S.C[l];
-    if (this.isPlayer(w)) this.note(`${L.name} surrenders! All its land is yours.`, 'good', 'capture');
-    else if (this.isPlayer(l)) this.note(`You surrendered to ${this.name(w)}.`, 'bad', 'war');
+    const at = S.owner[L.capital] === l ? L.capital : L.label.c;
+    this.event('flip', -1, this.isPlayer(w) || this.isPlayer(l) ? 'capture' : null, { cell: at, from: L.color, to: S.C[w].color, mine: this.isPlayer(w), lost: this.isPlayer(l) });
     for (let c = 0; c < this.g.N; c++) if (own[c] === l) this.setOwner(c, w);
     this.resolvePending();
+  },
+  // Between two AIs a fallen capital ends the war and the government moves inland (keeps the world from clumping into giants).
+  capitalMoved(l, w) {
+    const L = this.S.C[l];
+    L.capital = this.interiorCell(l);
+    if (w > 0 && this.rel(l, w).war) this.makePeace(l, w);
   },
   // The tile of country i farthest from any border (multi-source BFS from its border tiles).
   interiorCell(i) {
@@ -641,18 +678,52 @@ const G = {
   eliminate(l, w) {
     const S = this.S, L = S.C[l];
     L.alive = false; L.troops = 0;
-    if (w > 0) { S.C[w].gold += CONFIG.conquest.eliminationBonus + L.gold; if (this.isPlayer(w)) S.conquered++; }
+    if (w > 0) {
+      const W = S.C[w], bonus = CONFIG.conquest.eliminationBonus + L.gold + W.goldRate * CONFIG.conquest.bonusSeconds;
+      W.gold += bonus;
+      if (this.isPlayer(w)) { S.conquered++; this.event('gold', -1, null, { cell: W.label.c, amount: bonus }); }
+    }
     L.gold = 0;
     for (const r of S.routes.filter((x) => x.a === l || x.b === l)) this.cancelTrade(r.a, r.b, true);
     for (const s of S.ships) if (s.owner === l) s.dead = true;
     for (const c of S.C) if (c && c.i !== l) { const r = this.rel(l, c.i); r.war = false; r.ally = false; }
     S.proposals = S.proposals.filter((p) => p.from !== l);
-    if (this.isPlayer(w)) this.note(`${L.name} has fallen to you! +${U.num(CONFIG.conquest.eliminationBonus)} gold.`, 'good', 'capture');
-    else if (!this.isPlayer(l)) this.note(`${L.name} has fallen${w > 0 ? ' to ' + this.name(w) : ''}.`, 'info');
+    if (S.takeover === l) S.takeover = 0;
+  },
+  // Take over: commit troops straight at the capital and keep feeding the attack until the country falls.
+  takeOver(i, o) {
+    const S = this.S, T = S.C[o];
+    if (!T || !T.alive || o === i) return { ok: false, code: 'no' };
+    if (this.rel(i, o).ally) this.cancelAlliance(i, o);
+    if (!this.rel(i, o).war && !this.declareWar(i, o)) return { ok: false, code: 'no' };
+    if (this.isPlayer(i)) S.takeover = o;
+    return this.pushTakeover(i, o);
+  },
+  pushTakeover(i, o) {
+    const S = this.S, A = S.C[i], T = S.C[o];
+    const troops = this.sendTroops(i, S.share);
+    if (troops < CONFIG.attack.minTroops) return { ok: false, code: 'troops' };
+    if (this.landReach(i, T.capital, o, 400000)) {
+      this.landAttack(i, o, troops, T.capital);
+      const at = S.attacks.find((x) => x.from === i && x.to === o && !x.dead && x.landing < 0);
+      if (at) at.takeover = true;
+      return { ok: true, mode: 'land' };
+    }
+    if (S.ships.some((s) => s.kind === 'boat' && s.owner === i && s.takeover)) return { ok: true, mode: 'boat' };
+    const r = this.launchBoat(i, T.capital, troops);
+    if (r.ok) { const b = S.ships[S.ships.length - 1]; b.takeover = true; }
+    return r;
+  },
+  takeoverTick() {
+    const S = this.S, o = S.takeover, P = S.C[S.player];
+    if (!o) return;
+    if (!S.C[o].alive || !this.rel(S.player, o).war || !P.alive) { S.takeover = 0; return; }
+    const live = S.attacks.find((x) => x.from === S.player && x.to === o && !x.dead && x.takeover);
+    if ((!live || live.troops < P.troops * 0.1) && P.troops > this.maxTroops(P) * 0.2) this.pushTakeover(S.player, o);
   },
   autoAttack(P) {
     const S = this.S;
-    if (S.attacks.some((a) => a.from === P.i && a.landing < 0)) return;
+    if (S.attacks.some((a) => a.from === P.i && a.landing < 0 && !a.takeover)) return;
     if (P.troops < this.maxTroops(P) * 0.25) return;
     const m = this.contacts(P.i);
     let target = null;
@@ -665,14 +736,14 @@ const G = {
     const troops = this.sendTroops(P.i, S.share);
     if (troops >= CONFIG.attack.minTroops) this.landAttack(P.i, target, troops, null);
   },
+  // Win: every other country gone. Lose: no land left.
   checkEnd() {
     const S = this.S, P = S.C[S.player];
     if (S.gameOver) return;
-    if (!P.alive) { S.gameOver = { won: false, text: `${P.name} has fallen.` }; return; }
-    const share = P.tiles / this.landTotal;
-    if (share >= CONFIG.victory.landShare) { S.gameOver = { won: true, text: `You control ${Math.round(share * 100)}% of the world.` }; return; }
-    if (S.majors.length && S.majors.every((m) => !S.C[m].alive)) S.gameOver = { won: true, text: 'Every other great power has fallen. You are the last one standing.' };
+    if (!P.alive) { S.gameOver = { won: false }; return; }
+    if (!S.C.some((c) => c && c.alive && c.i !== S.player)) S.gameOver = { won: true };
   },
+  worldShare(i) { return this.S.C[i].tiles / this.landTotal; },
   // Name goes on the centre of each country's biggest connected piece (not the middle of an empire's colonies).
   updateLabels() {
     const S = this.S, g = this.g, own = S.owner, st = ++g.stamp, q = g.queue;
@@ -704,5 +775,9 @@ const G = {
     const theirs = en.reduce((s, e) => s + S.C[e].troops + S.attacks.filter((a) => a.from === e).reduce((t, a) => t + a.troops, 0), 0);
     return { mine, theirs, enemies: en };
   },
-  note(text, kind, sound) { if (typeof UI !== 'undefined') UI.toast(text, kind); if (sound && typeof Sound !== 'undefined') Sound.play(sound); },
+  // Something worth showing on the map (no text): kind, country it happened at, optional sound and extra data.
+  event(kind, at, sound, data) {
+    if (typeof MapView !== 'undefined') MapView.effect(kind, at, data || {});
+    if (sound && typeof Sound !== 'undefined') Sound.play(sound);
+  },
 };
