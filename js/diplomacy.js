@@ -27,7 +27,7 @@
     strength(c) {
       const m = CONFIG.military;
       const navy = U.sum(Object.entries(this.shipsOf(c.id)), ([t, n]) => n * (CONFIG.ships[t].attack + CONFIG.ships[t].defense)) * 0.4;
-      return Math.pow(Math.max(1, c.troops), m.numbersExponent) * Math.pow(1 + c.techs.length * 0.03, m.techExponent) + navy;
+      return Math.pow(Math.max(1, c.troops), m.numbersExponent) * Math.pow(1 + c.techs.length * 0.03, m.techExponent) * (c.quality || 1) + navy;
     },
     sharedEnemies(a, b) {
       let n = 0;

@@ -52,16 +52,17 @@ const MapView = {
       if (a > ba) { ba = a; biggest = ring; }
     }
     if (!best || best === biggest) return null;
+    let all = 0, part = 0; for (const poly of r.polys) { const ring = poly[0]; let lat = 0; for (const p of ring) lat += p[1]; lat /= ring.length; const a = polyArea(ring) * Math.cos(lat * Math.PI / 180); all += a; if (ring === best) part = a; }
     // centroid of that ring, nudged onto land if it falls outside
     let cx = 0, cy = 0; for (const p of best) { cx += p[0]; cy += p[1]; } cx /= best.length; cy /= best.length;
     const inside = (x, y) => { let c = false; for (let i = 0, j = best.length - 1; i < best.length; j = i++) { const [xi, yi] = best[i], [xj, yj] = best[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
     if (!inside(cx, cy)) { let bd = Infinity, bp = best[0]; for (const p of best) { const d = Math.hypot(p[0] - cx, p[1] - cy); if (d < bd) { bd = d; bp = p; } } cx = (bp[0] * 3 + cx) / 4; cy = (bp[1] * 3 + cy) / 4; }
-    return U.proj(cx, cy);
+    return { pt: U.proj(cx, cy), share: all > 0 ? part / all : 1 };
   },
 
   // Build projected, smoothed paths for the current era map.
   build() {
-    this.paths = {}; this.rings = {}; this.bbox = {}; this.labelPt = {};
+    this.paths = {}; this.rings = {}; this.bbox = {}; this.labelPt = {}; this.labelArea = {};
     for (const r of G.M.regions) {
       const p = new Path2D(); const rings = []; let bb = [Infinity, Infinity, -Infinity, -Infinity];
       for (const poly of r.polys) for (const ring of poly) {
@@ -72,7 +73,8 @@ const MapView = {
       }
       this.paths[r.id] = p; this.rings[r.id] = rings; this.bbox[r.id] = bb;
       this.labelPt[r.id] = U.proj(r.label[0], r.label[1]);
-      if (r.polys.length > 1) { const alt = this.habitableLabel(r); if (alt) this.labelPt[r.id] = alt; }
+      this.labelArea[r.id] = r.area;
+      if (r.polys.length > 1) { const alt = this.habitableLabel(r); if (alt) { this.labelPt[r.id] = alt.pt; this.labelArea[r.id] = r.area * alt.share; } }
     }
     // sphere outline
     const s = new Path2D(); const pts = [];
@@ -368,7 +370,7 @@ const MapView = {
   drawLabels(ctx) {
     const T = this.T, s = this.view.scale / this.fit;
     const boxes = [];
-    const countries = G.alive().slice().sort((a, b) => b.area - a.area);
+    const countries = G.alive().slice().sort((a, b) => (this.labelArea[this.anchorRegion(b.id)] || 0) - (this.labelArea[this.anchorRegion(a.id)] || 0));
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const fam = G.E.theme === 'parchment' ? "'Cinzel', 'Palatino Linotype', Georgia, serif" : "'Fredoka', 'Trebuchet MS', system-ui, sans-serif";
     for (const c of countries) {
@@ -376,7 +378,7 @@ const MapView = {
       const ids = G.owned[c.id] || [];
       const rid = this.anchorRegion(c.id); if (!rid) continue;
       const lp = this.labelPt[rid]; if (!lp) continue;
-      const area = G.R[rid].area;
+      const area = this.labelArea[rid] || G.R[rid].area;
       let px = Math.sqrt(area) / 95 * s * (ids.length > 3 ? 1.25 : 1);
       if (px < CONFIG.map.labelMinPx) continue;
       px = Math.min(px, 26);
@@ -399,7 +401,7 @@ const MapView = {
     for (const r of G.M.regions) {
       const reg = G.S.regions[r.id]; if (!reg.owner) continue;
       if (this.anchorRegion(reg.owner) === r.id || r.name === G.c(reg.owner).name) continue;
-      let px = Math.sqrt(r.area) / 95 * s * 0.62;
+      let px = Math.sqrt(this.labelArea[r.id] || r.area) / 95 * s * 0.62;
       if (px < CONFIG.map.labelMinPx * 1.15) continue;
       px = Math.min(px, 15);
       const lp = this.labelPt[r.id]; if (!lp) continue;

@@ -1,6 +1,6 @@
 // Era definitions: names, unit and tech flavour, available governments, curated starting powers.
 // Curated stats are ESTIMATES. Keys in `curated` are polity ids from data/eras/<era>.js.
-// curated fields: name, gov, ai, tech, xt (extra techs), troops (thousands), mil (% GDP),
+// curated fields: name, gov, ai, tech, xt (extra techs), q (troop quality, combat multiplier), troops (thousands), mil (% GDP),
 //                 navy [transport, light warship, heavy warship, raider/sub, capital ship],
 //                 pop / gdp overrides (millions / $B at 1990 Int$), res [oil, food, metals], terrain, color
 (function () {
@@ -30,7 +30,7 @@
         'Kingdom_of_France', 'Angevin_Empire', 'Sultanate_of_Delhi', 'Fatimid_Caliphate', 'Imperial_Japan_Fujiwara', 'Xixia'],
       defaultPlayer: 'Mongol_Empire',
       curated: {
-        Mongol_Empire: { name: 'Mongol Khanate', gov: 'jun', ai: 'agg', tech: 2, xt: ['A4', 'A3'], troops: 130, mil: 35, pop: 3, gdp: 2.2, res: [10, 3, 4], terrain: 'plains', color: '#d9a25f' },
+        Mongol_Empire: { name: 'Mongol Khanate', gov: 'jun', ai: 'agg', tech: 2, q: 2.2, xt: ['A4', 'A3'], troops: 130, mil: 35, pop: 3, gdp: 2.2, res: [10, 3, 4], terrain: 'plains', color: '#d9a25f' },
         Song_Empire: { name: 'Song Dynasty', gov: 'mon', ai: 'tra', tech: 2, xt: ['D3', 'N2'], troops: 800, mil: 6, navy: [40, 60, 20, 0, 2], res: [3, 9, 7], color: '#e3c86a' },
         Liao: { name: 'Jin Dynasty', gov: 'mon', ai: 'opp', tech: 2, troops: 450, mil: 9, res: [5, 7, 6], color: '#c9b37e' },
         Xixia: { name: 'Western Xia', gov: 'mon', ai: 'iso', tech: 1, troops: 150, mil: 10, res: [6, 4, 4] },
@@ -81,7 +81,7 @@
       defaultPlayer: 'Castille',
       merge: { Castille: ['Aragon'] },
       curated: {
-        Castille: { name: 'Spain', gov: 'mon', ai: 'agg', tech: 2, xt: ['N7', 'D2'], troops: 60, mil: 8, navy: [15, 20, 12, 6, 1], res: [6, 6, 5], color: '#e7c35a' },
+        Castille: { name: 'Spain', gov: 'mon', ai: 'agg', tech: 2, q: 1.3, xt: ['N7', 'D2'], troops: 60, mil: 8, navy: [15, 20, 12, 6, 1], res: [6, 6, 5], color: '#e7c35a' },
         Portugal: { gov: 'mon', ai: 'tra', tech: 2, xt: ['N7'], troops: 20, mil: 6, navy: [10, 20, 10, 4, 1], color: '#7fbf8f' },
         France: { gov: 'mon', ai: 'opp', tech: 2, troops: 50, mil: 6, navy: [5, 10, 4, 2, 0], color: '#8fb0de' },
         England: { gov: 'mon', ai: 'tra', tech: 1, troops: 25, mil: 5, navy: [6, 12, 4, 4, 0], color: '#e49a9a' },
@@ -131,7 +131,7 @@
         'United_States_of_America', 'Qing_Empire', 'Maratha_Confederacy', 'Japan', 'Sweden', 'Portugal'],
       defaultPlayer: 'France',
       curated: {
-        France: { name: 'French Empire', gov: 'jun', ai: 'agg', tech: 2, xt: ['L4', 'A4'], troops: 450, mil: 10, navy: [20, 40, 40, 10, 2], color: '#7f9fd6' },
+        France: { name: 'French Empire', gov: 'jun', ai: 'agg', tech: 2, q: 1.3, xt: ['L4', 'A4'], troops: 450, mil: 10, navy: [20, 40, 40, 10, 2], color: '#7f9fd6' },
         United_Kingdom: { name: 'United Kingdom', gov: 'dem', ai: 'tra', tech: 2, xt: ['N4', 'N5', 'N6'], troops: 200, mil: 12, navy: [40, 120, 110, 20, 10], color: '#e38f9c' },
         Russian_Empire: { gov: 'mon', ai: 'opp', tech: 1, xt: ['A6'], troops: 400, mil: 8, res: [8, 7, 8], color: '#9db88a' },
         Austrian_Empire: { gov: 'mon', ai: 'opp', tech: 2, troops: 300, mil: 7, color: '#e6d38a' },
@@ -225,7 +225,7 @@
         'Chinese_warlords', 'Finland', 'Turkey', 'Spain'],
       defaultPlayer: 'United_Kingdom',
       curated: {
-        Germany: { name: 'German Reich', gov: 'jun', ai: 'agg', tech: 3, troops: 1500, mil: 18, navy: [10, 30, 7, 60, 0], res: [2, 6, 7], color: '#a4a8b0' },
+        Germany: { name: 'German Reich', gov: 'jun', ai: 'agg', tech: 3, q: 1.25, troops: 1500, mil: 18, navy: [10, 30, 7, 60, 0], res: [2, 6, 7], color: '#a4a8b0' },
         United_Kingdom: { name: 'British Empire', gov: 'dem', ai: 'tra', tech: 3, troops: 400, mil: 7, navy: [30, 180, 15, 60, 7], color: '#e38f9c' },
         France: { gov: 'dem', ai: 'iso', tech: 2, troops: 900, mil: 7, navy: [10, 70, 7, 77, 1], color: '#7f9fd6' },
         USSR: { name: 'Soviet Union', gov: 'com', ai: 'opp', tech: 2, xt: ['D2'], troops: 1900, mil: 12, navy: [10, 50, 3, 160, 0], res: [9, 7, 9], color: '#d98c8c' },
@@ -235,7 +235,7 @@
         Poland: { gov: 'rep', ai: 'iso', tech: 1, troops: 1000, mil: 8, navy: [0, 4, 0, 5, 0] },
         Chinese_warlords: { name: 'Republic of China', gov: 'rep', ai: 'iso', tech: 1, troops: 1700, mil: 10, color: '#e3c86a' },
         Spain: { name: 'Spanish State', gov: 'jun', ai: 'iso', tech: 1 },
-        Finland: { gov: 'dem', ai: 'iso', tech: 2, troops: 300, terrain: 'arctic' },
+        Finland: { gov: 'dem', ai: 'iso', tech: 2, q: 1.4, troops: 300, terrain: 'arctic' },
         Turkey: { gov: 'rep', ai: 'iso', tech: 1, troops: 200 },
         Netherlands: { gov: 'dem', ai: 'tra', tech: 2 },
         Hungary: { gov: 'mon', ai: 'opp', tech: 1 },
@@ -319,7 +319,7 @@
       featured: ['USA', 'CHN', 'RUS', 'IND', 'GBR', 'FRA', 'DEU', 'JPN', 'ISR', 'IRN', 'TUR', 'UKR', 'TWN', 'KOR', 'BRA', 'SAU'],
       defaultPlayer: 'USA',
       modernData: true, // stats come from data/countries.js
-      wars: [],
+      wars: [['RUS', 'UKR', 'border', 18]],
     },
   };
   window.ERA_ORDER = ['khans', 'conquest', 'napoleon', 'greatwar', 'ww2', 'coldwar', 'modern'];

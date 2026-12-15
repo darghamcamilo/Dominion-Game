@@ -28,6 +28,7 @@ window.CONFIG = {
     oilShortageIncome: 0.08,      // revenue lost with an oil (era: fuel/horses) shortage
     metalShortageCost: 0.35,      // extra recruiting/shipbuilding cost with a metals shortage
     foodShortageStability: 8,     // stability target lost with a food shortage
+    debtStabilityPenalty: 15,     // stability target lost at a full year of revenue in debt
   },
 
   // Growth per year by era (pre-industrial economies barely grew).
@@ -143,14 +144,16 @@ window.CONFIG = {
 
   war: {
     battleEveryDays: 3,
-    baseProgress: 2.4,            // % occupation per decisive battle before size scaling
+    baseProgress: 0.5,            // % of the enemy economy occupied per decisive battle before size scaling
+    defenderBonus: 1.25,          // fortifications, interior lines: every defender gets this
+    decisiveRoll: 0.2,            // log power edge (plus noise) needed for a breakthrough
     sizeRefArea: 500000,          // km2; bigger countries take sqrt(area/ref) longer
-    baseLossRate: 0.012,          // share of engaged troops lost per battle (scaled by power ratio)
+    baseLossRate: 0.0016,          // share of engaged troops lost per battle (scaled by power ratio)
     terrainDefender: true,
-    supplyRegenLand: 7, supplyRegenOverseas: 4, supplyUsePerDay: 4,
+    supplyRegenLand: 5, supplyRegenOverseas: 3, supplyUsePerDay: 3,
     supplyCostPer1kPerDay: 0.00012, // $B per 1k troops per day at the front (x costFactor)
-    moraleWin: 2, moraleLoss: 4, moraleRegen: 0.6,
-    weariness: { perDay: 0.03, perCasualtyPct: 1.5, decayPerDay: 0.05 },
+    moraleWin: 1.5, moraleLoss: 3, moraleRegen: 0.8,
+    weariness: { perDay: 0.03, perCasualtyPct: 0.6, decayPerDay: 0.05 },
     amphibiousPenalty: 0.55,      // until a 5% beachhead exists
     beachhead: 5,
     occupationIncomeLoss: 0.6,    // share of occupied land's revenue lost

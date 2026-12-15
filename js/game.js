@@ -150,6 +150,7 @@ const G = {
     const ref = this.armyRefUpkeep(c.troops) + this.navyRefUpkeep(c.id);
     c.costFactor = U.clamp(ref > 0 ? budget / ref : 1, CONFIG.military.costFactorRange[0], CONFIG.military.costFactorRange[1]);
     c.stability = CONFIG.governments[c.gov].stability;
+    c.quality = cur.q || (this.E.modernData && QUALITY[c.id]) || 1;
   },
 
   createStartFleets(c, navy) {
@@ -295,6 +296,8 @@ const G = {
   },
   maxTroops(c) { return c.pop * 1000 * CONFIG.military.maxMobilizationPct; },
   recruit(c, k) {
+    k = Math.floor(+k);
+    if (!(k > 0)) return { ok: false, why: 'Nothing to recruit.' };
     const cost = this.recruitCost(c, k);
     const queued = U.sum(c.training, (t) => t.amt);
     if (c.troops + queued + k > this.maxTroops(c)) return { ok: false, why: 'Manpower limit reached (' + U.troops(this.maxTroops(c)) + ').' };
@@ -304,6 +307,7 @@ const G = {
     return { ok: true, cost };
   },
   disband(c, k) {
+    if (!(+k > 0)) return 0;
     const free = c.troops - this.committedTroops(c);
     k = Math.min(k, Math.max(0, free));
     c.troops -= k;

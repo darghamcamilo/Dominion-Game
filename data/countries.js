@@ -161,3 +161,5 @@ window.RELATION_OVERRIDES = [
   ['ARG', 'GBR', -30], ['CHN', 'IRN', 30], ['RUS', 'SYR', -10], ['IRN', 'YEM', 60], ['IRN', 'IRQ', 30],
   ['EGY', 'ISR', 0], ['JOR', 'ISR', 5], ['ARE', 'ISR', 15], ['IND', 'BGD', 10], ['CHN', 'KHM', 50],
 ];
+// Troop quality (combat multiplier) for armies known to punch above their numbers. Estimates.
+window.QUALITY = { ISR: 1.4, USA: 1.15, GBR: 1.1, FIN: 1.2, UKR: 1.15 };
