@@ -1,251 +1,348 @@
-// UI shell: top bar, side dock + panels, log, modals, toasts, tooltip, start flow.
-// Feature UIs register tabs with UI.tab({...}) and actions with UI.on(name, fn).
+// In-game UI: top bar, war bar, 3-button sidebar + panel, info card, double-tap menu, proposals, toasts, troop slider.
 const UI = {
-  tabs: [], extras: [], active: 'realm', selected: null, actions: {}, interacting: false, logFilter: 'mine',
-  tab(def) { this.tabs.push(def); this.tabs.sort((a, b) => a.order - b.order); },
+  actions: {}, panel: null, cardFor: 0, menuFor: 0, menuCell: -1, overShown: false, askCd: {},
   on(name, fn) { this.actions[name] = fn; },
-  act(name, arg, el) { const f = this.actions[name]; if (f) { f(arg, el); this.refresh(true); MapView.dirty = true; } },
+  act(name, arg) { const f = this.actions[name]; if (f) f(arg); },
+  get S() { return G.S; },
+  get P() { return G.S.C[G.S.player]; },
 
   init() {
-    const panel = U.byId('panel');
-    panel.addEventListener('pointerdown', () => { this.interacting = true; });
-    window.addEventListener('pointerup', () => { setTimeout(() => { this.interacting = false; }, 50); });
     document.addEventListener('click', (e) => {
       const el = e.target.closest('[data-act]');
-      if (el && !el.disabled) { e.preventDefault(); this.act(el.dataset.act, el.dataset.arg, el); }
+      if (!el || el.disabled) return;
+      e.preventDefault();
+      Sound.play('click');
+      this.act(el.dataset.act, el.dataset.arg);
     });
-    document.addEventListener('change', (e) => {
-      const el = e.target.closest('[data-change]');
-      if (el) this.act(el.dataset.change, el.value, el);
-    });
-    document.addEventListener('input', (e) => {
-      const el = e.target.closest('[data-input]');
-      if (el) this.act(el.dataset.input, el.value, el);
-    });
+    document.addEventListener('input', (e) => { if (e.target.id === 'share') this.setShare(+e.target.value); });
     document.addEventListener('keydown', (e) => {
-      if (e.target.matches('input, select, textarea')) return;
-      if (e.code === 'Space') { e.preventDefault(); this.act('togglePause'); }
+      if (e.target.matches('input')) return;
+      if (!G.S || Main.mode !== 'game') return;
+      if (e.code === 'Space') { e.preventDefault(); this.act('pause'); }
       if (e.key === '1' || e.key === '2' || e.key === '3') this.act('speed', [1, 2, 4][+e.key - 1]);
-      if (e.key === 'Escape') this.closeModal();
+      if (e.key === 'Escape') { this.closeMenu(); this.hideCard(); this.openPanel(null); }
     });
-    this.on('togglePause', () => { if (!G.S) return; G.S.paused = !G.S.paused; this.renderTop(); });
-    this.on('speed', (v) => { if (!G.S) return; G.S.speed = +v; G.S.paused = false; this.renderTop(); });
-    this.on('tab', (id) => { this.active = id; this.renderDock(); this.renderPanel(true); });
-    this.on('select', (id) => this.select(id));
-    this.on('mapMode', (m) => { MapView.mode = m; MapView.dirty = true; this.renderMapCtl(); });
-    this.on('zoom', (f) => MapView.zoomAt(MapView.w / 2, MapView.h / 2, +f));
-    this.on('closeModal', () => this.closeModal());
-    this.on('logFilter', (f) => { this.logFilter = f; this.renderLog(true); });
-    this.on('recruit', (k) => { const r = G.recruit(G.P, +k); this.toast(r.ok ? `Recruiting ${U.troops(+k)} ${G.E.troops} for ${U.money(r.cost)}` : r.why, r.ok ? 'good' : 'bad'); });
-    this.on('disband', (k) => { const n = G.disband(G.P, +k); this.toast(n > 0 ? `Disbanded ${U.troops(n)} ${G.E.troops}.` : 'All troops are committed to fronts.', n > 0 ? 'info' : 'bad'); });
-    this.on('focusPlayer', () => { this.select(G.S.player); this.focusCountry(G.S.player); });
-    this.on('gotoCountry', (id) => { this.select(id); this.focusCountry(id); });
+    this.bindActions();
   },
 
-  // ---------------------------------------------------------------- layout
-  buildShell() {
-    U.byId('app').classList.remove('hidden');
-    document.body.dataset.theme = G.E.theme;
-    this.renderTop(); this.renderDock(); this.renderMapCtl(); this.renderPanel(true); this.renderLog(true);
-  },
-  renderTop() {
-    if (!G.S) return;
-    const P = G.P, b = P.lastBudget || G.budget(P), S = G.S;
-    const stat = (icon, label, val, cls = '', tip = '') => `<div class="stat ${cls}" title="${U.esc(tip)}">${Icons.svg(icon, 18)}<div><small>${label}</small><b>${val}</b></div></div>`;
-    const speedBtn = (v) => `<button class="spd ${!S.paused && S.speed === v ? 'on' : ''}" data-act="speed" data-arg="${v}" title="${v}x speed (key ${[1, 2, 4].indexOf(v) + 1})">${'›'.repeat([1, 2, 4].indexOf(v) + 1)}</button>`;
-    const netTip = 'Daily revenue ' + U.money(b.revenue) + ' / expenses ' + U.money(b.expense);
+  // ---------------------------------------------------------------- HUD
+  startGame() {
+    const S = this.S, P = this.P, E = G.E;
+    this.overShown = false; this.panel = null; this.askCd = {};
+    U.byId('hud').classList.remove('hidden');
     U.byId('topbar').innerHTML = `
-      <div class="brand"><span class="crest">${Icons.svg('crown', 20)}</span><div><b>DOMINION</b><small>${U.esc(G.E.name)}</small></div></div>
-      <button class="realm-chip" data-act="focusPlayer"><i style="background:${P.color}"></i>${U.esc(P.name)}<small>${U.esc(G.govName(P.gov))}</small></button>
-      <div class="stats">
-        ${stat('coin', 'Treasury', U.money(P.treasury), P.treasury < 0 ? 'neg' : '')}
-        ${stat('trend', 'Net / day', U.signed(b.net, U.money), b.net < 0 ? 'neg' : 'pos', netTip)}
-        ${stat('heart', 'Stability', Math.round(P.stability) + '%', P.stability < 35 ? 'neg' : '', 'Target ' + Math.round(P.stabTarget || P.stability) + '%')}
-        ${stat('flame', 'War weariness', Math.round(P.weariness), P.weariness > 40 ? 'neg' : '')}
-        ${stat('star', 'Reputation', Math.round(P.reputation), P.reputation < 30 ? 'neg' : '')}
-      </div>
-      <div class="clock">
-        <div class="date">${Icons.svg('clock', 16)}<b>${U.date(S.day)}</b></div>
-        <div class="speeds">
-          <button class="spd pause ${S.paused ? 'on' : ''}" data-act="togglePause" title="Pause (Space)">${Icons.svg('pause', 16)}</button>
-          ${speedBtn(1)}${speedBtn(2)}${speedBtn(4)}
-        </div>
-      </div>
-      <button class="iconbtn" data-act="openMenu" title="Save, load and settings">${Icons.svg('gear', 20)}</button>`;
+      <div class="tb-name"><span class="swatch" style="background:${P.color}"></span><b>${U.esc(P.name)}</b></div>
+      <div class="tb-stat" id="tb-troops-box" title="${E.troops}">${Icons.svg(E.unitArt, 22)}<div><b id="tb-troops">0</b><div class="fill"><i id="tb-fill"></i></div></div></div>
+      <div class="tb-stat" id="tb-gold-box" title="Gold">${Icons.svg('coin', 22)}<div><b id="tb-gold">0</b></div></div>
+      <div class="tb-speed" id="tb-speed"></div>`;
+    U.byId('side').innerHTML = [['dip', 'users', 'Diplomacy'], ['tech', 'flask', 'Tech'], ['settings', 'gear', 'Settings']]
+      .map(([id, ic, lab]) => `<button class="side-btn" data-act="side" data-arg="${id}" id="side-${id}" title="${lab}">${Icons.svg(ic, 26)}<span>${lab}</span></button>`).join('');
+    U.byId('bottom').innerHTML = `
+      <div class="slider"><div class="sl-top"><span>${Icons.svg(E.unitArt, 16)} Send <b id="sl-pct"></b></span><small id="sl-n"></small></div>
+        <input type="range" id="share" min="10" max="100" step="5" value="${Math.round(S.share * 100)}"></div>
+      <button class="big-btn toggle" data-act="auto" id="btn-auto">${Icons.svg('bolt', 20)}<span>Auto attack<small id="auto-state">Off</small></span></button>
+      <button class="big-btn" data-act="warship" id="btn-ship">${Icons.svg('ship', 20)}<span>${U.esc(E.ships.war)}<small id="ship-cost"></small></span></button>`;
+    this.hideCard(); this.closeMenu(); this.openPanel(null);
+    U.byId('props').innerHTML = ''; U.byId('toasts').innerHTML = '';
+    this.setShare(S.share * 100);
+    this.update();
   },
-  renderDock() {
-    U.byId('dock').innerHTML = this.tabs.filter((t) => !t.hidden || !t.hidden()).map((t) => {
-      const badge = t.badge ? t.badge() : '';
-      return `<button class="dock-btn ${this.active === t.id ? 'on' : ''}" data-act="tab" data-arg="${t.id}" title="${t.label}">
-        ${Icons.svg(t.icon, 22)}<span>${t.short || t.label}</span>${badge ? `<em>${badge}</em>` : ''}</button>`;
-    }).join('');
+  setShare(v) {
+    this.S.share = U.clamp(v, 10, 100) / 100;
+    const el = U.byId('sl-pct'); if (el) el.textContent = Math.round(this.S.share * 100) + '%';
+    this.updateShare();
   },
-  renderPanel(force) {
-    if (!G.S) return;
-    const panel = U.byId('panel');
-    if (!force && (this.interacting || panel.contains(document.activeElement) && document.activeElement.matches('input,select'))) return;
-    const t = this.tabs.find((x) => x.id === this.active) || this.tabs[0];
-    const scroll = U.byId('panel-body') ? U.byId('panel-body').scrollTop : 0;
-    panel.innerHTML = `<div class="panel-head">${Icons.svg(t.icon, 20)}<h2>${t.title ? t.title() : t.label}</h2></div><div id="panel-body" class="panel-body">${t.render()}</div>`;
-    if (!force) U.byId('panel-body').scrollTop = scroll;
+  updateShare() { const n = U.byId('sl-n'); if (n) n.textContent = '= ' + U.num(this.P.troops * this.S.share); },
+
+  update() {
+    const S = this.S; if (!S || Main.mode !== 'game') return;
+    const P = this.P, max = G.maxTroops(P);
+    U.byId('tb-troops').textContent = U.num(P.troops);
+    U.byId('tb-fill').style.width = U.clamp(P.troops / max * 100, 0, 100) + '%';
+    U.byId('tb-gold').textContent = U.num(P.gold);
+    U.byId('tb-troops-box').title = `${G.E.troops}: ${U.num(P.troops)} of ${U.num(max)} max`;
+    U.byId('tb-gold-box').title = `Gold: +${U.num(P.goldRate)} per second plus trade`;
+    U.byId('tb-speed').innerHTML = `<button data-act="pause" class="${S.paused ? 'on' : ''}" title="Pause (Space)">${Icons.svg(S.paused ? 'play' : 'pause', 18)}</button>` +
+      CONFIG.speeds.map((s) => `<button data-act="speed" data-arg="${s}" class="${!S.paused && S.speed === s ? 'on' : ''}">${s}x</button>`).join('');
+    this.updateShare();
+    U.byId('auto-state').textContent = P.autoAttack ? 'On' : 'Off';
+    U.byId('btn-auto').classList.toggle('on', !!P.autoAttack);
+    const sb = U.byId('btn-ship');
+    sb.disabled = !P.coast.size || P.warships >= CONFIG.warships.max;
+    U.byId('ship-cost').textContent = P.coast.size ? U.num(G.warshipCost(P)) + ' gold' : 'no coast';
+    sb.classList.toggle('poor', P.gold < G.warshipCost(P));
+    this.renderWar();
+    this.renderProps();
+    if (this.cardFor) this.renderCard();
+    if (this.panel && (S.ticks % 5 === 0 || this.panelDirty)) this.renderPanel();
+    if (S.gameOver && !this.overShown) this.showGameOver();
   },
-  renderMapCtl() {
-    const modes = [['political', 'map', 'Political'], ['diplomacy', 'handshake', 'Diplomacy'], ['trade', 'scale', 'Trade'], ['naval', 'anchor', 'Naval'], ['war', 'swords', 'War']];
-    U.byId('mapctl').innerHTML = `<div class="modes">${modes.map(([m, i, l]) => `<button class="${MapView.mode === m ? 'on' : ''}" data-act="mapMode" data-arg="${m}" title="${l} map">${Icons.svg(i, 17)}<span>${l}</span></button>`).join('')}</div>
-      <div class="zoom"><button data-act="zoom" data-arg="1.4">${Icons.svg('plus', 16)}</button><button data-act="zoom" data-arg="0.7">${Icons.svg('minus', 16)}</button></div>`;
-  },
-  renderLog(force) {
-    if (!G.S || (!force && !G.logDirty)) return;
-    G.logDirty = false;
-    const P = G.S.player;
-    const items = G.S.log.filter((l) => this.logFilter === 'all' || l.who.includes(P) || l.type === 'world' || l.type === 'event').slice(-80).reverse();
-    const inbox = this.renderInbox ? this.renderInbox() : '';
-    U.byId('logpanel').innerHTML = `${inbox}<div class="log-head">${Icons.svg('scroll', 18)}<h3>Chronicle</h3>
-      <div class="seg"><button class="${this.logFilter === 'mine' ? 'on' : ''}" data-act="logFilter" data-arg="mine">Mine</button><button class="${this.logFilter === 'all' ? 'on' : ''}" data-act="logFilter" data-arg="all">World</button></div></div>
-      <ul class="log">${items.map((l) => `<li class="t-${l.type}"><time>${U.date(l.day)}</time>${U.esc(l.text)}</li>`).join('') || '<li class="empty">Nothing yet.</li>'}</ul>`;
-  },
-  refresh(force) {
-    if (!G.S) return;
-    this.renderTop();
-    this.renderPanel(force);
-    this.renderLog(force);
-    if (force) this.renderDock();
+  renderWar() {
+    const ws = G.warStatus(this.S.player), el = U.byId('warbar');
+    if (!ws) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const p = ws.mine / Math.max(1, ws.mine + ws.theirs);
+    const names = ws.enemies.map((e) => G.name(e));
+    el.innerHTML = `<div class="wb-side me">You <b>${U.num(ws.mine)}</b></div>
+      <div class="wb-bar"><i style="width:${(p * 100).toFixed(1)}%"></i></div>
+      <div class="wb-side them"><b>${U.num(ws.theirs)}</b> ${U.esc(names.length > 2 ? names.length + ' enemies' : names.join(' + '))}</div>`;
+    el.className = p >= 0.5 ? 'winning' : 'losing';
   },
 
-  // ---------------------------------------------------------------- selection
-  select(rid) {
-    this.selected = rid;
-    MapView.selected = rid;
-    MapView.dirty = true;
-    this.active = 'realm';
-    this.renderDock(); this.renderPanel(true);
-  },
-  focusCountry(cid) {
-    const ids = G.owned[cid] || []; if (!ids.length) return;
-    const r = G.R[ids.includes(cid) ? cid : ids[0]];
-    const zoom = U.clamp(3.2 - Math.log10(Math.max(1, G.c(cid).area / 1e5)), 1.2, 5);
-    MapView.centerOn(r.label[0], r.label[1], zoom);
-  },
-  selectedCountry() {
-    const r = this.selected && G.S.regions[this.selected];
-    return r && r.owner ? G.c(r.owner) : null;
-  },
-
-  // ---------------------------------------------------------------- widgets
-  bar(v, max, cls = '') { const p = U.clamp(v / max, 0, 1) * 100; return `<div class="bar ${cls}"><i style="width:${p.toFixed(1)}%"></i></div>`; },
-  kv(rows) { return `<dl class="kv">${rows.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`; },
-  section(title, body, icon) { return `<section class="card"><h4>${icon ? Icons.svg(icon, 16) : ''}${title}</h4>${body}</section>`; },
-  btn(label, act, arg, opts = {}) {
-    return `<button class="btn ${opts.cls || ''}" data-act="${act}" ${arg != null ? `data-arg="${U.esc(arg)}"` : ''} ${opts.disabled ? 'disabled' : ''} title="${U.esc(opts.tip || '')}">${opts.icon ? Icons.svg(opts.icon, 16) : ''}${label}</button>`;
-  },
-  resBars(c) {
-    return ['oil', 'food', 'metals'].map((r) => {
-      const own = c.res[r], acc = G.access(c, r);
-      const short = acc < CONFIG.economy.resourceDeficitThreshold;
-      return `<div class="res ${short ? 'short' : ''}"><span>${U.esc(G.resName(r))}</span>${this.bar(own, 10, 'r-' + r)}<b>${own}${acc > own ? ` → ${acc.toFixed(1)}` : ''}</b></div>`;
-    }).join('');
-  },
-  countryLink(id) { const c = G.c(id); return c ? `<a class="clink" data-act="gotoCountry" data-arg="${id}"><i style="background:${c.color}"></i>${U.esc(c.name)}</a>` : U.esc(id); },
-
-  // ---------------------------------------------------------------- modal / toast / tooltip
-  modal(html, opts = {}) {
-    const root = U.byId('modal-root');
-    root.innerHTML = `<div class="modal-back ${opts.cls || ''}"><div class="modal ${opts.size || ''}">${opts.noClose ? '' : `<button class="modal-x" data-act="closeModal">${Icons.svg('close', 18)}</button>`}${html}</div></div>`;
-    root.classList.add('open');
-    if (opts.pause && G.S) { this._wasPaused = G.S.paused; G.S.paused = true; }
-  },
-  closeModal() {
-    const root = U.byId('modal-root'); root.classList.remove('open'); root.innerHTML = '';
-    if (this._wasPaused === false && G.S) G.S.paused = false;
-    this._wasPaused = null;
-  },
-  toast(text, type = 'info') {
+  // ---------------------------------------------------------------- toasts + proposals
+  toast(text, kind) {
+    const box = U.byId('toasts'); if (!box) return;
     const t = document.createElement('div');
-    t.className = 'toast ' + type; t.textContent = text;
-    U.byId('toasts').appendChild(t);
-    setTimeout(() => t.classList.add('out'), 3200);
-    setTimeout(() => t.remove(), 3700);
+    t.className = 'toast ' + (kind || 'info'); t.textContent = text;
+    box.appendChild(t);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => t.classList.add('out'), 2600);
+    setTimeout(() => t.remove(), 3000);
   },
-  tooltip(rid, e) {
-    const tt = U.byId('tooltip');
-    if (!rid || !e) { tt.classList.remove('on'); return; }
-    const reg = G.S.regions[rid], st = G.R[rid], c = reg.owner && G.c(reg.owner);
-    let html = `<b>${U.esc(c ? c.name : st.name)}</b>`;
-    if (c && st.name !== c.name) html += `<small>${U.esc(st.name)}</small>`;
-    if (!c) html += `<small>Unclaimed · ${U.pop(reg.pop)} people</small>`;
-    else {
-      html += `<small>${U.esc(G.govName(c.gov))} · GDP ${U.money(c.gdp)}/yr · ${U.troops(c.troops)} ${G.E.troops}</small>`;
-      if (c.id !== G.S.player) {
-        const rel = Math.round(G.rel(G.S.player, c.id));
-        html += `<small>Relations <span class="${rel < 0 ? 'neg' : 'pos'}">${rel > 0 ? '+' : ''}${rel}</span>${G.atWarWith && G.atWarWith(G.S.player, c.id) ? ' · <span class="neg">AT WAR</span>' : ''}</small>`;
-      }
-      if (reg.occ) html += `<small class="neg">${Math.round(reg.occ.pct)}% occupied by ${U.esc(G.c(reg.occ.by) ? G.c(reg.occ.by).name : '?')}</small>`;
+  renderProps() {
+    const S = this.S, box = U.byId('props');
+    const vis = S.proposals.slice(0, CONFIG.diplomacy.maxVisibleProposals);
+    for (const p of vis) if (p.shown < 0) p.shown = S.time;
+    const key = vis.map((p) => p.id).join(',');
+    const text = { ally: 'offers an alliance', trade: 'offers a trade route', peace: 'asks for peace' };
+    const icon = { ally: 'handshake', trade: 'trade', peace: 'dove' };
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box.innerHTML = vis.map((p) => `<div class="prop" data-id="${p.id}">
+        <div class="prop-h">${Icons.svg(icon[p.kind], 18)}<span><b>${U.esc(G.name(p.from))}</b> ${text[p.kind]}</span></div>
+        <div class="prop-b"><button class="yes" data-act="propYes" data-arg="${p.id}">Accept</button><button class="no" data-act="propNo" data-arg="${p.id}">Decline</button></div>
+        <div class="prop-t"><i></i></div></div>`).join('');
     }
-    tt.innerHTML = html;
-    tt.classList.add('on');
-    const r = U.byId('mapwrap').getBoundingClientRect();
-    tt.style.left = (e.clientX - r.left + 16) + 'px';
-    tt.style.top = (e.clientY - r.top + 12) + 'px';
+    for (const p of vis) {
+      const el = box.querySelector(`[data-id="${p.id}"] .prop-t i`);
+      if (el) el.style.width = (100 - (S.time - p.shown) / CONFIG.diplomacy.proposalSeconds * 100) + '%';
+    }
   },
+
+  // ---------------------------------------------------------------- tap handling
+  tap(cell, x, y) {
+    if (cell < 0) { this.hideCard(); this.closeMenu(); return; }
+    const S = this.S, P = S.player, o = S.owner[cell];
+    if (this.menuFor) this.closeMenu();
+    if (o === 0) {
+      this.hideCard();
+      this.attack(cell);
+      return;
+    }
+    this.showCard(o, x, y);
+    if (o !== P && G.rel(P, o).war) this.attack(cell);
+  },
+  doubleTap(cell, x, y) {
+    if (cell < 0) return;
+    const o = this.S.owner[cell];
+    if (o > 0 && o !== this.S.player) { this.hideCard(); this.openMenu(o, x, y, cell); }
+  },
+  attack(cell) {
+    const S = this.S, P = S.player;
+    const troops = G.sendTroops(P, S.share);
+    const r = G.attack(P, cell, troops);
+    if (!r.ok) { this.toast(r.why, 'warn'); return; }
+    if (r.mode === 'boat') this.toast(`${G.E.ships.boat} sails with ${U.num(troops)} troops.`, 'info');
+  },
+
+  // ---------------------------------------------------------------- info card
+  relTags(o) {
+    const S = this.S, P = S.player;
+    if (o === P) return '<span class="tag you">You</span>';
+    const r = G.rel(P, o), out = [];
+    out.push(r.war ? '<span class="tag war">At war</span>' : r.ally ? '<span class="tag ally">Ally</span>' : '<span class="tag neutral">Neutral</span>');
+    if (r.route) out.push('<span class="tag trade">Trading</span>');
+    if (!r.war && S.time < r.truce) out.push(`<span class="tag truce">Truce ${U.time(r.truce - S.time)}</span>`);
+    return out.join('');
+  },
+  showCard(o, x, y) { this.cardFor = o; this.cardPos = [x, y]; this.renderCard(); },
+  renderCard() {
+    const o = this.cardFor, c = this.S.C[o], el = U.byId('card');
+    if (!c || !c.alive) { this.hideCard(); return; }
+    el.innerHTML = `<div class="card-h"><span class="swatch" style="background:${c.color}"></span><div><b>${U.esc(c.name)}</b><small>${CONFIG.governments[c.gov].name}</small></div></div>
+      <div class="tags">${this.relTags(o)}</div>
+      <div class="card-s"><div>${Icons.svg(G.E.unitArt, 16)}<b>${U.num(c.troops)}</b></div><div>${Icons.svg('coin', 16)}<b>${U.num(c.gold)}</b></div></div>
+      ${o !== this.S.player ? '<small class="hint">Double tap for actions</small>' : ''}`;
+    el.classList.remove('hidden');
+    this.place(el, this.cardPos[0], this.cardPos[1]);
+  },
+  hideCard() { this.cardFor = 0; U.byId('card').classList.add('hidden'); },
+  place(el, x, y) {
+    if (window.innerWidth <= 760) { el.style.left = '6px'; el.style.right = '6px'; el.style.top = 'auto'; return; }
+    el.style.right = 'auto';
+    const w = el.offsetWidth, h = el.offsetHeight, W = window.innerWidth, H = window.innerHeight;
+    let left = x + 16, top = y + 12;
+    if (left + w > W - 8) left = x - w - 16;
+    if (top + h > H - 96) top = H - 96 - h;
+    el.style.left = U.clamp(left, 8, W - w - 8) + 'px';
+    el.style.top = U.clamp(top, 70, H - h - 8) + 'px';
+  },
+
+  // ---------------------------------------------------------------- double-tap menu
+  menuButtons(o) {
+    const S = this.S, P = S.player, r = G.rel(P, o), out = [];
+    const b = (act, icon, label, cls) => out.push(`<button class="mbtn ${cls || ''}" data-act="${act}" data-arg="${o}">${Icons.svg(icon, 20)}<span>${label}</span></button>`);
+    if (r.war) { b('m-attack', 'sword', 'Attack', 'danger'); b('m-peace', 'dove', 'Ask for Peace'); return out; }
+    if (r.ally) {
+      b('m-unally', 'close', 'Cancel Alliance');
+      r.route ? b('m-untrade', 'trade', 'Cancel Trade') : b('m-trade', 'trade', 'Trade');
+      b('m-send', G.E.unitArt, 'Send Troops');
+      return out;
+    }
+    b('m-ally', 'handshake', 'Ally');
+    if (r.route) { b('m-untrade', 'trade', 'Cancel Trade'); b('m-embargo', 'shield', 'Embargo'); }
+    else if (S.time >= r.embargo) b('m-trade', 'trade', 'Trade');
+    if (S.time >= r.truce) b('m-war', 'swords', 'Declare War', 'danger');
+    b('m-gift', 'gift', 'Gift Gold');
+    return out;
+  },
+  openMenu(o, x, y, cell) {
+    this.menuFor = o; this.menuCell = cell;
+    const c = this.S.C[o], el = U.byId('ctx');
+    el.innerHTML = `<div class="ctx-h"><span class="swatch" style="background:${c.color}"></span><b>${U.esc(c.name)}</b>${this.relTags(o)}</div>
+      <div class="ctx-b">${this.menuButtons(o).join('')}</div>`;
+    el.classList.remove('hidden');
+    this.place(el, x, y);
+  },
+  closeMenu() { this.menuFor = 0; U.byId('ctx').classList.add('hidden'); },
+  canAsk(o, kind) {
+    const k = o + ':' + kind, t = this.askCd[k] || 0;
+    if (this.S.time < t) { this.toast(`${G.name(o)} needs time to think. Try again in ${Math.ceil(t - this.S.time)}s.`, 'warn'); return false; }
+    this.askCd[k] = this.S.time + 15;
+    return true;
+  },
+
+  bindActions() {
+    const done = () => { this.closeMenu(); this.panelDirty = true; this.update(); };
+    this.on('side', (id) => this.openPanel(this.panel === id ? null : id));
+    this.on('pause', () => { this.S.paused = !this.S.paused; this.update(); });
+    this.on('speed', (s) => { this.S.speed = +s; this.S.paused = false; this.update(); });
+    this.on('auto', () => { const P = this.P; P.autoAttack = !P.autoAttack; this.toast(P.autoAttack ? 'Auto attack on: your army expands on its own.' : 'Auto attack off.', 'info'); this.update(); });
+    this.on('warship', () => {
+      const r = G.buildWarship(this.S.player);
+      this.toast(r.ok ? `${G.E.ships.war} launched.` : r.why, r.ok ? 'good' : 'warn'); this.update();
+    });
+    this.on('buyTech', (t) => {
+      const r = G.buyTech(this.S.player, +t);
+      this.toast(r.ok ? `${G.E.tech[+t]}: ${CONFIG.tech[+t].text}` : r.why, r.ok ? 'good' : 'warn');
+      this.panelDirty = true; this.update();
+    });
+    this.on('propYes', (id) => { G.answer(+id, true); this.update(); });
+    this.on('propNo', (id) => { G.answer(+id, false); this.update(); });
+    this.on('dip', (o) => {
+      o = +o; const c = this.S.C[o];
+      MapView.centerOnCell(c.label.c);
+      if (o === this.S.player) { this.showCard(o, window.innerWidth / 2, window.innerHeight / 2); return; }
+      this.openMenu(o, window.innerWidth / 2, window.innerHeight / 2, c.capital);
+    });
+    // menu actions
+    const P = () => this.S.player;
+    this.on('m-ally', (o) => {
+      o = +o; if (!this.canAsk(o, 'ally')) return done();
+      if (AI.decide(o, P(), 'ally')) G.ally(P(), o); else this.toast(`${G.name(o)} declines the alliance.`, 'warn');
+      done();
+    });
+    this.on('m-trade', (o) => {
+      o = +o; if (!this.canAsk(o, 'trade')) return done();
+      if (G.routesOf(P()) >= CONFIG.trade.maxRoutes) this.toast(`You already have ${CONFIG.trade.maxRoutes} trade routes.`, 'warn');
+      else if (AI.decide(o, P(), 'trade')) G.startTrade(P(), o); else this.toast(`${G.name(o)} declines to trade.`, 'warn');
+      done();
+    });
+    this.on('m-war', (o) => { o = +o; if (G.declareWar(P(), o)) this.toast('Tap their land to attack.', 'info'); done(); });
+    this.on('m-gift', (o) => {
+      o = +o; const me = this.P, them = this.S.C[o], amt = Math.floor(me.gold * CONFIG.diplomacy.giftShare);
+      if (amt < 1) { this.toast('No gold to give.', 'warn'); return done(); }
+      me.gold -= amt; them.gold += amt; them.opinion = Math.min(1, them.opinion + Math.min(0.5, amt / (them.goldRate * 60 + 1)));
+      this.toast(`Sent ${U.num(amt)} gold to ${them.name}. They like you more.`, 'good'); done();
+    });
+    this.on('m-unally', (o) => { G.cancelAlliance(P(), +o); done(); });
+    this.on('m-send', (o) => {
+      o = +o; const amt = Math.floor(this.P.troops * this.S.share);
+      this.P.troops -= amt; this.S.C[o].troops += amt;
+      this.toast(`Sent ${U.num(amt)} troops to ${G.name(o)}.`, 'good'); done();
+    });
+    this.on('m-untrade', (o) => { G.cancelTrade(P(), +o); done(); });
+    this.on('m-embargo', (o) => { G.embargo(P(), +o); done(); });
+    this.on('m-attack', (o) => {
+      o = +o; let cell = this.menuCell;
+      if (cell < 0 || this.S.owner[cell] !== o) cell = this.S.C[o].capital;
+      this.closeMenu(); this.attack(cell); this.update();
+    });
+    this.on('m-peace', (o) => {
+      o = +o; const r = G.rel(P(), o);
+      if (this.S.time < r.peaceAsk) { this.toast(`${G.name(o)} won't talk yet. Try in ${Math.ceil(r.peaceAsk - this.S.time)}s.`, 'warn'); return done(); }
+      r.peaceAsk = this.S.time + CONFIG.diplomacy.peaceAskCooldown;
+      if (AI.decide(o, P(), 'peace')) G.makePeace(P(), o); else this.toast(`${G.name(o)} refuses peace.`, 'bad');
+      done();
+    });
+    // settings
+    this.on('sound', () => { Sound.set(!Sound.on); this.panelDirty = true; this.update(); });
+    this.on('restart', () => Main.restart());
+    this.on('quit', () => Main.mainMenu());
+    this.on('overWatch', () => { this.closeModal(); this.S.gameOver.watch = true; this.S.paused = false; });
+    this.on('overNew', () => { this.closeModal(); Main.newGameScreen(); });
+  },
+
+  // ---------------------------------------------------------------- side panel
+  openPanel(id) {
+    this.panel = id;
+    document.querySelectorAll('.side-btn').forEach((b) => b.classList.toggle('on', b.dataset.arg === id));
+    const el = U.byId('panel');
+    if (!id) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    this.closeMenu();
+    this.renderPanel();
+  },
+  renderPanel() {
+    this.panelDirty = false;
+    const el = U.byId('panel'), id = this.panel;
+    const scroll = el.querySelector('.pbody') ? el.querySelector('.pbody').scrollTop : 0;
+    const head = (t) => `<div class="phead"><h3>${t}</h3><button class="x" data-act="side" data-arg="${id}">${Icons.svg('close', 18)}</button></div>`;
+    if (id === 'dip') el.innerHTML = head('Diplomacy') + `<div class="pbody">${this.dipList()}</div>`;
+    else if (id === 'tech') el.innerHTML = head('Tech') + `<div class="pbody">${this.techList()}</div>`;
+    else if (id === 'settings') el.innerHTML = head('Settings') + `<div class="pbody">${this.settings()}</div>`;
+    const b = el.querySelector('.pbody'); if (b) b.scrollTop = scroll;
+  },
+  dipList() {
+    const S = this.S, P = S.player;
+    const list = S.C.filter((c) => c && c.alive).sort((a, b) => (a.i === P ? -1 : b.i === P ? 1 : b.tiles - a.tiles));
+    return `<p class="goal">Win: hold ${Math.round(CONFIG.victory.landShare * 100)}% of the land (you: ${(this.P.tiles / G.landTotal * 100).toFixed(1)}%) or outlast the big ${S.majors.length}.</p>` +
+      list.map((c) => `<button class="dip-row" data-act="dip" data-arg="${c.i}"><span class="swatch" style="background:${c.color}"></span>
+        <span class="dn">${U.esc(c.name)}${S.majors.includes(c.i) ? ' ' + Icons.svg('crown', 13, 'major') : ''}</span>
+        <span class="tags">${this.relTags(c.i)}</span><span class="dt">${U.num(c.troops)}</span></button>`).join('');
+  },
+  techList() {
+    const P = this.P;
+    return `<p class="goal">Buy upgrades with gold. Each one is permanent.</p>` + CONFIG.tech.map((t, i) => {
+      const own = P.techs[i], cost = G.techCost(P, i), top = i >= 6;
+      return `<div class="tech ${own ? 'owned' : ''} ${top ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
+        ${own ? `<span class="done">${Icons.svg('star', 16)} Owned</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 15)}${U.num(cost)}</button>`}</div>`;
+    }).join('');
+  },
+  settings() {
+    const S = this.S;
+    return `<button class="set-row" data-act="pause">${Icons.svg(S.paused ? 'play' : 'pause', 20)}${S.paused ? 'Resume' : 'Pause'}</button>
+      <button class="set-row" data-act="sound">${Icons.svg(Sound.on ? 'sound' : 'mute', 20)}Sound: ${Sound.on ? 'On' : 'Off'}</button>
+      <button class="set-row" data-act="restart">${Icons.svg('restart', 20)}Restart this game</button>
+      <button class="set-row" data-act="quit">${Icons.svg('home', 20)}Main menu</button>
+      <div class="howto"><h4>How to play</h4>
+        <p><b>Tap empty land</b> next to you to grab it. <b>Tap enemy land</b> to attack.</p>
+        <p><b>Double tap</b> any country for ally, trade, war and peace.</p>
+        <p>The <b>slider</b> sets how many troops each attack uses. Across water, a boat goes automatically.</p>
+        <p>Space pauses. Keys 1, 2, 3 change speed.</p>
+        <p class="dim">${G.E.name}, ${S.D.name}, ${S.C.filter((c) => c && c.ai).length} AI countries.</p></div>`;
+  },
+
+  // ---------------------------------------------------------------- modal
+  showGameOver() {
+    const S = this.S, o = S.gameOver; this.overShown = true; S.paused = true;
+    const P = this.P;
+    Sound.play(o.won ? 'capture' : 'war');
+    this.modal(`<div class="over ${o.won ? 'won' : 'lost'}"><div class="crest">${Icons.svg(o.won ? 'crown' : 'flag', 40)}</div>
+      <h2>${o.won ? 'Victory' : 'Defeat'}</h2><p>${U.esc(o.text)}</p>
+      <div class="over-s"><div><b>${U.time(S.time)}</b><small>played</small></div><div><b>${(P.tiles / G.landTotal * 100).toFixed(1)}%</b><small>of the land</small></div><div><b>${S.conquered}</b><small>countries taken</small></div></div>
+      <div class="over-b"><button class="big-btn primary" data-act="overNew">New Game</button><button class="big-btn" data-act="overWatch">Keep watching</button></div></div>`);
+  },
+  modal(html) { const m = U.byId('modal'); m.innerHTML = `<div class="modal-card">${html}</div>`; m.classList.remove('hidden'); },
+  closeModal() { const m = U.byId('modal'); m.classList.add('hidden'); m.innerHTML = ''; },
 };
-
-// ======================================================================= core tabs
-UI.tab({
-  id: 'realm', order: 1, icon: 'flag', label: 'Country', short: 'Country',
-  title() { const c = UI.selectedCountry(); return c ? U.esc(c.name) : (UI.selected ? 'Unclaimed land' : 'Country'); },
-  render() {
-    if (!UI.selected) return `<p class="hint">Click any country on the map to inspect it.</p>${UI.btn('Show my country', 'focusPlayer', null, { icon: 'pin', cls: 'wide' })}`;
-    const reg = G.S.regions[UI.selected], st = G.R[UI.selected];
-    const c = reg.owner && G.c(reg.owner);
-    if (!c) return UI.unclaimedPanel ? UI.unclaimedPanel(UI.selected) :
-      UI.section('Unclaimed land', UI.kv([['Region', U.esc(st.name)], ['People', U.pop(reg.pop)], ['Wealth', U.money(reg.gdp) + '/yr']]));
-    const me = c.id === G.S.player;
-    const ships = G.shipsOf(c.id), nShips = U.sum(Object.values(ships));
-    const aiNames = { agg: 'Aggressive', tra: 'Trader', iso: 'Isolationist', opp: 'Opportunist' };
-    let html = `<div class="country-head"><i class="swatch" style="background:${c.color}"></i><div><b>${U.esc(c.name)}</b>
-      <small>${U.esc(G.govName(c.gov))}${me ? ' · You' : ' · ' + aiNames[c.ai]}</small></div></div>`;
-    if (st.name !== c.name) html += `<p class="sub">Region: ${U.esc(st.name)}${reg.core && reg.core !== c.id ? ` (conquered, ${Math.round(reg.integ * 100)}% integrated)` : ''}</p>`;
-    html += UI.section('Overview', UI.kv([
-      ['Population', U.pop(c.pop)],
-      ['GDP', U.money(c.gdp) + ' / yr'],
-      ['Treasury', me ? U.money(c.treasury) : '~' + U.money(c.treasury)],
-      ['Stability', `${UI.bar(c.stability, 100, c.stability < 35 ? 'bad' : 'good')} ${Math.round(c.stability)}%`],
-      [U.esc(G.E.troops[0].toUpperCase() + G.E.troops.slice(1)), U.troops(c.troops)],
-      ['Fleet', c.coastal ? `${Math.round(nShips)} ships` : 'Landlocked (no ports)'],
-      ['Techs', c.techs.length + ' / ' + Object.keys(CONFIG.techTree).length],
-      ['Terrain', c.terrain[0].toUpperCase() + c.terrain.slice(1)],
-      ['Territories', (G.owned[c.id] || []).length + ' · ' + U.num(c.area) + ' km²'],
-    ]), 'chart');
-    html += UI.section('Resources', UI.resBars(c), 'bolt');
-    for (const f of UI.extras) html += f(c) || '';
-    return html;
-  },
-});
-
-UI.tab({
-  id: 'economy', order: 2, icon: 'coin', label: 'Economy', short: 'Economy',
-  render() {
-    const P = G.P, b = P.lastBudget || G.budget(P);
-    const names = { tax: 'Taxes', defense: 'Defense budget', trade: 'Trade deals', tribute: 'Tribute in', territories: 'Territories',
-      army: 'Army upkeep', navy: 'Navy upkeep', supply: 'War supply', interest: 'Debt interest', tributeOut: 'Tribute out', reparations: 'Reparations', reparationsIn: 'Reparations in', building: 'Shipyards', blockade: 'Blockade losses', warDamage: 'Bombing & sabotage' };
-    const rows = (o, sign) => Object.entries(o).filter(([, v]) => Math.abs(v) > 1e-9).map(([k, v]) =>
-      `<tr><td>${names[k] || k}</td><td class="${sign}">${sign === 'neg' ? '−' : '+'}${U.money(v)}</td><td class="dim">${U.money(v * 365)}/yr</td></tr>`).join('');
-    let html = UI.section('Daily budget', `<table class="budget">${rows(b.rev, 'pos')}${rows(b.exp, 'neg')}
-      <tr class="total"><td>Net</td><td class="${b.net < 0 ? 'neg' : 'pos'}">${U.signed(b.net, U.money)}</td><td class="dim">${U.money(b.net * 365)}/yr</td></tr></table>
-      <p class="hint">Tax multipliers: government ×${b.mult.government.toFixed(2)}, stability ×${b.mult.stability.toFixed(2)}${b.mult.tech > 1 ? `, tech ×${b.mult.tech.toFixed(2)}` : ''}.</p>`, 'coin');
-    const parts = P.stabParts || {};
-    const pn = { base: 'Government base', weariness: 'War weariness', debt: 'Debt', food: 'Food shortage', occupation: 'Occupation', transition: 'Regime change', events: 'Events', unrest: 'Unrest in conquests' };
-    html += UI.section('Stability', `<div class="big">${Math.round(P.stability)}% <small>→ ${Math.round(P.stabTarget || 0)}%</small></div>` +
-      UI.kv(Object.entries(parts).map(([k, v]) => [pn[k] || k, `<span class="${v < 0 ? 'neg' : ''}">${v >= 0 && k !== 'base' ? '+' : ''}${Math.round(v)}</span>`])), 'heart');
-    const queued = U.sum(P.training, (t) => t.amt), max = G.maxTroops(P);
-    const scale = Math.max(1, Math.pow(10, Math.floor(Math.log10(Math.max(1, P.troops / 20)))));
-    const batches = CONFIG.military.recruitBatches.map((k) => k * scale / (scale >= 10 ? 5 : 1));
-    html += UI.section(`Army (${U.esc(G.E.troops)})`, UI.kv([
-      ['Active', U.troops(P.troops)], ['In training', queued ? U.troops(queued) + ` (${Math.max(...P.training.map((t) => t.days))} days)` : '—'],
-      ['Manpower cap', U.troops(max)], ['Upkeep per 1k', U.money(G.armyRefUpkeep(1) * P.costFactor) + '/yr'],
-    ]) + `<div class="btnrow">${batches.map((k) => UI.btn('+' + U.troops(k), 'recruit', k, { tip: 'Cost ' + U.money(G.recruitCost(P, k)) })).join('')}</div>
-      <div class="btnrow">${batches.map((k) => UI.btn('−' + U.troops(k), 'disband', k, { cls: 'ghost' })).join('')}</div>`, 'users');
-    html += UI.section('Resources', UI.resBars(P) + '<p class="hint">Below 3 is a shortage. Trade with producers to fix it.</p>', 'bolt');
-    return html;
-  },
-});

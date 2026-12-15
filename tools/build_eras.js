@@ -4,12 +4,9 @@
 //
 // Modern era: Natural Earth 1:110m admin-0 countries (public domain).
 // Historical eras: aourednik/historical-basemaps world_<year>.geojson (GPL-3.0).
-// Every region gets: owner, population, GDP (estimates), area, label point, land neighbours,
-// coastal sea zones, and simplified polygons.
+// Every region gets: owner, population, GDP (estimates), area, label point and simplified polygons.
 const fs = require('fs');
 const path = require('path');
-require('../data/seazones.js');
-const SEA = globalThis.SEA_ZONES;
 const T = require('./hist_tables.js');
 
 const [neFile, histDir] = process.argv.slice(2);
@@ -18,8 +15,8 @@ const OUT = path.join(__dirname, '..', 'data', 'eras');
 fs.mkdirSync(OUT, { recursive: true });
 
 const ERAS = [
-  { id: 'khans', year: 1206, src: 'world_1200.geojson', tableYear: 1200 },
-  { id: 'conquest', year: 1519, src: 'world_1500.geojson', tableYear: 1500 },
+  // No table column for year 100: reuse 1200 and scale population down (Maddison: ~0.55x).
+  { id: 'ancient', year: 100, src: 'world_100.geojson', tableYear: 1200, popScale: 0.55 },
   { id: 'napoleon', year: 1805, src: 'world_1800.geojson', tableYear: 1800 },
   { id: 'greatwar', year: 1914, src: 'world_1914.geojson', tableYear: 1914 },
   { id: 'ww2', year: 1939, src: 'world_1938.geojson', tableYear: 1938 },
@@ -40,11 +37,8 @@ const OWNER_FIX = {
 };
 const MODERN_OWNER = { FLK: 'GBR', GRL: 'DNK', PRI: 'USA', NCL: 'FRA', CYN: 'TUR', SOL: 'SOM', SAH: 'MAR' };
 const MODERN_DROP = new Set(['ATA', 'ATF']);
-const LANDLOCKED_MODERN = new Set(['AFG', 'ARM', 'AUT', 'AZE', 'BLR', 'BTN', 'BOL', 'BWA', 'BFA', 'BDI', 'CAF', 'TCD', 'CZE', 'ETH',
-  'HUN', 'KAZ', 'KOS', 'KGZ', 'LAO', 'LSO', 'LUX', 'MWI', 'MLI', 'MDA', 'MNG', 'NPL', 'NER', 'MKD', 'PRY', 'RWA',
-  'SRB', 'SDS', 'SWZ', 'CHE', 'TJK', 'TKM', 'UGA', 'UZB', 'ZMB', 'ZWE', 'SVK']);
 
-const TRIBAL_RX = /hunter|gatherer|tribes|peoples|cultures|farmers|nomadic|aboriginal|khoisan|bantu|papuans|^thule$|dorset|athabaskan|sámi|siberians|inupiaq|polynesians|ainus?$|maoris?$|māori|beothuk|innu|yup'ik|chukchi|koryaks|nenets|enets|khanty|komi|nganasan|yukagir|itelmen|evenks|tungus|guanches|pygm|berber|tuareg|arawak|taino|carib|tupi|guarani|mapuche|patagon|pampas/i;
+const TRIBAL_RX = /hunter|gatherer|tribes|peoples|cultures?\b|complex$|focus$|farmers|nomadic|aboriginal|khoisan|bantu|papuans|^thule$|dorset|athabaskan|sámi|siberians|inupiaq|polynesians|ainus?$|maoris?$|māori|beothuk|innu|yup'ik|chukchi|koryaks|nenets|enets|khanty|komi|nganasan|yukagir|itelmen|evenks|tungus|guanches|pygm|berber|tuareg|arawak|taino|carib|tupi|guarani|mapuche|patagon|pampas/i;
 const AMERICAN_STATE_RX = /empire|viceroyalty|united states|spain|portugal|france|kingdom|canada|brazil|rupert|quebec|lou?isiana|luisiana|florida|haiti|guiana|hispaniola|cuba|maya|inca|aztec|mexic|tarascan|purépecha|chim[uú]|muisca|^new |mixtec|zapotec|tiahuanaco|huari|mesoamerican|andean states|colony|province|republic|gran colombia|río de la plata|peru|chile|argentin|colombia|venezuela|bolivia|paraguay|uruguay|ecuador|mexico|guatemala|honduras|salvador|nicaragua|costa rica|panama|jamaica|trinidad|bahamas|newfoundland|alaska|dominic/i;
 
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -161,75 +155,6 @@ function labelPoint(polys) {
 }
 function slug(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'x'; }
 
-// A historical border vertex only counts as coast if real (modern) sea is within ~0.4 degrees:
-// rules out lake shores (Baikal) and gaps between historical polygons deep inland.
-let NE_LAND = null;
-function onLand(x, y) {
-  if (!NE_LAND) {
-    NE_LAND = [];
-    for (const f of NE.features) {
-      const g = f.geometry, polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
-      for (const p of polys) { const bb = [180, 90, -180, -90]; for (const [a, b] of p[0]) { bb[0] = Math.min(bb[0], a); bb[1] = Math.min(bb[1], b); bb[2] = Math.max(bb[2], a); bb[3] = Math.max(bb[3], b); } NE_LAND.push([bb, p[0]]); }
-    }
-  }
-  for (const [bb, ring] of NE_LAND) if (x >= bb[0] && x <= bb[2] && y >= bb[1] && y <= bb[3] && pip(x, y, ring)) return true;
-  return false;
-}
-function nearOcean(x, y) {
-  const D = 0.45;
-  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; if (!onLand(x + Math.cos(a) * D, y + Math.sin(a) * D)) return true; }
-  return !onLand(x, y);
-}
-
-// ---------- adjacency + coastal zones (shared) ----------
-function topology(regions, landlockedSet) {
-  const CELL = 0.5, EPS = 0.25, COAST = 0.2;
-  const grid = new Map();
-  const key = (cx, cy) => cx + ',' + cy;
-  regions.forEach((r, ri) => {
-    for (const poly of r.polys) for (const ring of poly) for (const [x, y] of ring) {
-      const k = key(Math.floor(x / CELL), Math.floor(y / CELL));
-      if (!grid.has(k)) grid.set(k, []);
-      grid.get(k).push(ri, x, y);
-    }
-  });
-  const adj = regions.map(() => new Set());
-  const zoneHits = regions.map(() => ({}));
-  regions.forEach((r, ri) => {
-    for (const poly of r.polys) for (const ring of poly) for (const [x, y] of ring) {
-      const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-      let nearOther = false;
-      for (let ax = -1; ax <= 1; ax++) for (let ay = -1; ay <= 1; ay++) {
-        const arr = grid.get(key(cx + ax, cy + ay)); if (!arr) continue;
-        for (let i = 0; i < arr.length; i += 3) {
-          if (arr[i] === ri) continue;
-          const d = Math.hypot(arr[i + 1] - x, arr[i + 2] - y);
-          if (d < EPS) adj[ri].add(arr[i]);
-          if (d < COAST) nearOther = true;
-        }
-      }
-      if (!nearOther && !(landlockedSet && landlockedSet.has(r.id)) && (landlockedSet || nearOcean(x, y))) {
-        for (const z of SEA.zones) if (z.polys.some(p => pip(x, y, p))) zoneHits[ri][z.id] = (zoneHits[ri][z.id] || 0) + 1;
-      }
-    }
-  });
-  regions.forEach((r, ri) => {
-    r.adj = [...adj[ri]].map(j => regions[j].id).sort();
-    const hits = zoneHits[ri];
-    r.zones = Object.keys(hits).filter(z => hits[z] >= 1).sort((a, b) => hits[b] - hits[a]);
-  });
-  // Coastal regions that sit outside every zone polygon: nearest zone anchor (islands mostly)
-  regions.forEach((r, ri) => {
-    if (r.zones.length || (landlockedSet && landlockedSet.has(r.id))) return;
-    const coastVerts = Object.keys(zoneHits[ri]).length;
-    if (coastVerts) return;
-    // only for regions with no land neighbours at all (islands)
-    if (r.adj.length) return;
-    let best = null, bd = Infinity;
-    for (const z of SEA.zones) { const d = Math.hypot(z.anchor[0] - r.label[0], z.anchor[1] - r.label[1]); if (d < bd) { bd = d; best = z.id; } }
-    r.zones = [best];
-  });
-}
 
 // ---------- modern reference (for historical estimates) ----------
 const NE = JSON.parse(fs.readFileSync(neFile, 'utf8'));
@@ -387,10 +312,10 @@ function buildHistorical(era) {
       p = dens * r.area; gd = p * hgpc[mi] / 1000;
     }
     if (r.tribal) gd *= 0.5;
-    r.pop = +p.toFixed(3); r.gdp = +gd.toFixed(3);
+    const k = era.popScale || 1;
+    r.pop = +(p * k).toFixed(3); r.gdp = +(gd * k).toFixed(3);
   });
-  topology(regions, null);
-  return { regions, mobilization: T.mobilization[yi] };
+  return { regions };
 }
 
 function buildModern() {
@@ -403,16 +328,7 @@ function buildModern() {
     regions.push({ id, name: p.NAME, owner: MODERN_OWNER[id] || id, tribal: false, polys, area: Math.round(area),
       label: labelPoint(polys), pop: +(p.POP_EST / 1e6).toFixed(3), gdp: +(p.GDP_MD / 1000 * 1.15).toFixed(2), sub: p.SUBREGION });
   }
-  topology(regions, LANDLOCKED_MODERN);
-  // Modern coastlines are known: any non-landlocked country left without a zone takes the zones its vertices fall in.
-  for (const r of regions) {
-    if (r.zones.length || LANDLOCKED_MODERN.has(r.id)) continue;
-    const hits = {};
-    for (const poly of r.polys) for (const [x, y] of poly[0]) for (const z of SEA.zones) if (z.polys.some(p => pip(x, y, p))) hits[z.id] = (hits[z.id] || 0) + 1;
-    r.zones = Object.keys(hits).sort((a, b) => hits[b] - hits[a]).slice(0, 2);
-    console.log('  coast fix', r.id, r.zones.join(','));
-  }
-  return { regions, mobilization: 0.0025 };
+  return { regions };
 }
 
 for (const era of ERAS) {
@@ -424,6 +340,5 @@ for (const era of ERAS) {
   const js = 'window.ERA_MAPS = window.ERA_MAPS || {};\nwindow.ERA_MAPS[' + JSON.stringify(era.id) + '] = ' + JSON.stringify(data) + ';\n';
   fs.writeFileSync(path.join(OUT, era.id + '.js'), js);
   const owners = new Set(data.regions.map(r => r.owner).filter(Boolean));
-  const coastal = data.regions.filter(r => r.zones.length).length;
-  console.log(era.id, 'regions', data.regions.length, 'countries', owners.size, 'coastal', coastal, 'kb', Math.round(js.length / 1024), (Date.now() - t0) + 'ms');
+  console.log(era.id, 'regions', data.regions.length, 'countries', owners.size, 'kb', Math.round(js.length / 1024), (Date.now() - t0) + 'ms');
 }
