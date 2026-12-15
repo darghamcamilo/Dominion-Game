@@ -1,0 +1,96 @@
+// UI smoke test without a real browser: loads index.html in jsdom with a stub canvas, then clicks through
+// main menu -> New Game -> every era -> Start, plays a few game minutes, taps, double taps, opens every panel and menu action.
+// Needs jsdom: `npm install jsdom` somewhere on NODE_PATH. Usage: node tests/ui.js
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const { JSDOM } = require('jsdom');
+const root = path.join(__dirname, '..');
+const errors = [];
+
+// 2D context stub: every method is a no-op, image data is real.
+const ctx2d = () => new Proxy({}, {
+  get(t, k) {
+    if (k in t) return t[k];
+    if (k === 'createImageData') return (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
+    if (k === 'getImageData') return (x, y, w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
+    if (k === 'measureText') return (s) => ({ width: String(s).length * 7 });
+    if (k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern') return () => ({ addColorStop() {}, setTransform() {} });
+    if (k === 'canvas') return {};
+    return () => {};
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<script src="[^"]+"><\/script>/g, '');
+const dom = new JSDOM(html, { url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only' });
+const w = dom.window;
+w.HTMLCanvasElement.prototype.getContext = function () { return this._c || (this._c = ctx2d()); };
+w.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 800, right: 1280, bottom: 800 });
+w.Path2D = class { moveTo() {} lineTo() {} closePath() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} rect() {} addPath() {} ellipse() {} };
+w.DOMMatrix = class { constructor() { this.a = 1; this.d = 1; } scale() { return this; } translate() { return this; } multiply() { return this; } };
+let rafQ = [];
+w.requestAnimationFrame = (f) => rafQ.push(f);
+w.addEventListener('error', (e) => errors.push(e.message));
+const origErr = w.console.error; w.console.error = (...a) => { errors.push(a.join(' ')); };
+
+const vctx = dom.getInternalVMContext();
+const run = (file) => { try { vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), vctx, { filename: file }); } catch (e) { errors.push(file + ': ' + e.stack); } };
+const scripts = [...fs.readFileSync(path.join(root, 'index.html'), 'utf8').matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
+scripts.forEach(run);
+// Era maps load by <script> tag at runtime; load them all up front instead.
+for (const id of w.eval('ERA_ORDER')) run('data/eras/' + id + '.js');
+
+let now = 0;
+const frames = (n, ms = 16) => {
+  for (let i = 0; i < n; i++) {
+    now += ms; const q = rafQ; rafQ = [];
+    for (const f of q) { try { f(now); } catch (e) { errors.push('frame: ' + e.stack); } }
+  }
+};
+w.performance.now = () => now;
+const click = (sel, arg) => {
+  const el = arg != null ? w.document.querySelector(`[data-act="${sel}"][data-arg="${arg}"]`) : w.document.querySelector(`[data-act="${sel}"]`);
+  if (!el) { errors.push(`no button ${sel} ${arg ?? ''}`); return; }
+  el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+};
+const ev = (s) => vm.runInContext(s, vctx);
+
+w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+w.dispatchEvent(new w.Event('DOMContentLoaded'));
+frames(5);
+if (!w.document.querySelector('[data-act="newGame"]')) errors.push('main menu did not show');
+click('newGame'); frames(3);
+
+for (const era of ev('ERA_ORDER')) {
+  const before = errors.length;
+  click('era', era); frames(3);
+  if (ev('G.eraId') !== era) errors.push(era + ': era did not switch');
+  click('diff', 'easy'); click('ais', '20');
+  click('start'); frames(3);
+  if (ev('Main.mode') !== 'game') errors.push(era + ': game did not start');
+  // play 3 game minutes at 4x with auto attack, through the real frame loop
+  click('speed', '4'); click('auto');
+  frames(Math.ceil(3 * 60 * 1000 / 4 / 100), 100);
+  // tap own land, empty land and a neighbour; double tap a neighbour and press every menu action it offers
+  const P = ev('G.S.C[G.S.player]');
+  const nb = ev(`(() => { for (const [o] of G.contacts(G.S.player)) if (o > 0) return o; return 0; })()`);
+  ev(`UI.tap(G.S.C[G.S.player].capital, 400, 300)`);
+  if (nb) {
+    ev(`UI.tap(G.S.C[${nb}].capital, 400, 300)`);
+    ev(`UI.doubleTap(G.S.C[${nb}].capital, 400, 300)`);
+    const acts = [...w.document.querySelectorAll('#ctx [data-act]')].map((b) => b.dataset.act);
+    if (!acts.length) errors.push(era + ': double tap menu empty');
+    if (acts.includes('m-war')) { click('m-war', nb); ev(`UI.tap(G.S.C[${nb}].capital, 400, 300)`); frames(50, 100); }
+    ev(`UI.doubleTap(G.S.C[${nb}].capital, 400, 300)`);
+    for (const a of ['m-attack', 'm-peace']) if (w.document.querySelector(`#ctx [data-act="${a}"]`)) { click(a, nb); frames(5, 100); ev(`UI.doubleTap(G.S.C[${nb}].capital, 400, 300)`); }
+  }
+  ev(`G.S.C[G.S.player].gold += 1e6`);
+  for (const p of ['dip', 'tech', 'settings']) { click('side', p); frames(3, 100); }
+  click('side', 'tech'); frames(2); click('buyTech', '0'); click('warship'); frames(30, 100);
+  for (const p of ev('G.S.proposals.map((x) => x.id)')) click('propYes', p);
+  frames(30, 100);
+  const s = ev(`({ alive: G.S.C[G.S.player].alive, tiles: G.S.C[G.S.player].tiles, t: Math.round(G.S.time), troops: document.getElementById('tb-troops').textContent })`);
+  console.log(`${era.padEnd(9)} ${P.name}: ${s.alive ? 'alive' : 'DEAD'}, ${s.tiles} tiles after ${s.t}s, top bar troops ${s.troops}, ${errors.length - before} errors`);
+  click('side', 'settings'); frames(2); click('quit'); frames(3); click('newGame'); frames(3);
+}
+if (errors.length) { console.log('\nERRORS:\n' + [...new Set(errors)].join('\n')); process.exit(1); }
+console.log('UI smoke test passed.');
