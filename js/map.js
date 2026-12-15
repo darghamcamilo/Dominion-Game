@@ -456,13 +456,19 @@ const MapView = {
       ctx.save();
       ctx.lineWidth = rt.mine ? 3 : 1.4; ctx.lineCap = 'round';
       ctx.strokeStyle = rt.blocked ? 'rgba(217,83,79,.9)' : rt.mine ? 'rgba(255,214,90,.95)' : 'rgba(255,255,255,.45)';
-      ctx.setLineDash(rt.route === 'land' ? [2, 6] : [10, 6]);
+      ctx.setLineDash(rt.sea ? [10, 6] : [2, 6]);
+      // smooth spline through the waypoints (midpoint quadratic), with a gentle arc for two-point routes
       ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) {
-        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
-        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2 - Math.hypot(x1 - x0, y1 - y0) * 0.12;
-        ctx.quadraticCurveTo(mx, my, x1, y1);
+      if (pts.length === 2) {
+        const [x0, y0] = pts[0], [x1, y1] = pts[1];
+        ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 - Math.hypot(x1 - x0, y1 - y0) * 0.12, x1, y1);
+      } else {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+          ctx.quadraticCurveTo(x1, y1, i === pts.length - 2 ? x2 : (x1 + x2) / 2, i === pts.length - 2 ? y2 : (y1 + y2) / 2);
+        }
       }
+      if (rt.mine) { ctx.save(); ctx.setLineDash([]); ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(60,40,0,.18)'; ctx.stroke(); ctx.restore(); }
       ctx.stroke(); ctx.restore();
     }
   },

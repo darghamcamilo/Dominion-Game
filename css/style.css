@@ -220,3 +220,20 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 @media (max-width: 1250px) { #logpanel { display: none; } .stat:nth-child(5) { display: none; } }
 @media (max-width: 1050px) { .stat:nth-child(4) { display: none; } #panel { width: 320px; } }
+
+/* ---------------------------------------------------------------- phase 2: rows, deals, inbox */
+.row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); flex-wrap: wrap; }
+.row:last-child { border-bottom: 0; }
+.row .clink { flex: 1; min-width: 0; }
+.row > b { margin-left: auto; font-weight: 600; white-space: nowrap; }
+.row .seg button { padding: 3px 7px; font-size: 11.5px; }
+.deal { padding: 4px 0 6px; border-bottom: 1px solid var(--line); }
+.deal:last-child { border-bottom: 0; }
+.deal .row { border-bottom: 0; padding: 3px 0; }
+.tag .ico { vertical-align: -2px; }
+.inbox { border-bottom: 2px solid var(--line2); }
+.inbox .log-head { background: var(--gold-soft); }
+.inbox-item { padding: 8px 12px; border-bottom: 1px dashed var(--line); }
+.inbox-item small { display: block; color: var(--ink2); margin-top: 2px; }
+.inbox-item .btnrow { margin-top: 6px; }
+.list-h .tag { margin-left: auto; }

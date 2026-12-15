@@ -32,6 +32,8 @@ window.CONFIG = {
 
   // Growth per year by era (pre-industrial economies barely grew).
   eraGrowth: { khans: 0.002, conquest: 0.003, napoleon: 0.006, greatwar: 0.015, ww2: 0.02, coldwar: 0.045, modern: 0.025 },
+  // How much long-distance trade mattered: scales trade deal value (medieval trade was thin).
+  eraTrade: { khans: 0.35, conquest: 0.45, napoleon: 0.6, greatwar: 0.8, ww2: 0.75, coldwar: 0.9, modern: 1.0 },
   // Default military spending % of GDP for countries without curated data.
   eraMilPct: { khans: 8, conquest: 6, napoleon: 6, greatwar: 4, ww2: 6, coldwar: 4, modern: 1.5 },
 
@@ -71,12 +73,13 @@ window.CONFIG = {
     // income: revenue mult | stability: base target | weariness: war-weariness gain mult
     // tech: tech cost mult (lower = faster research) | recruit: recruiting cost mult
     // morale: bonus front morale | unjust: penalty mult for wars without a reason
-    dem: { income: 1.08, stability: 68, weariness: 1.4, tech: 0.9, recruit: 1.1, morale: 0, unjust: 1.6 },
-    mon: { income: 1.0, stability: 64, weariness: 1.0, tech: 1.0, recruit: 1.0, morale: 3, unjust: 1.0 },
-    com: { income: 0.92, stability: 60, weariness: 0.7, tech: 1.0, recruit: 0.85, morale: 5, unjust: 0.8 },
-    jun: { income: 0.85, stability: 52, weariness: 0.6, tech: 1.15, recruit: 0.75, morale: 8, unjust: 0.6 },
-    the: { income: 0.9, stability: 60, weariness: 0.8, tech: 1.25, recruit: 0.9, morale: 10, unjust: 0.8 },
-    rep: { income: 1.0, stability: 62, weariness: 1.1, tech: 0.95, recruit: 1.0, morale: 2, unjust: 1.2 },
+    // ally: how willing others are to sign pacts with this government (added to acceptance score)
+    dem: { income: 1.08, stability: 68, weariness: 1.4, tech: 0.9, recruit: 1.1, morale: 0, unjust: 1.6, ally: 8 },
+    mon: { income: 1.0, stability: 64, weariness: 1.0, tech: 1.0, recruit: 1.0, morale: 3, unjust: 1.0, ally: 2 },
+    com: { income: 0.92, stability: 60, weariness: 0.7, tech: 1.0, recruit: 0.85, morale: 5, unjust: 0.8, ally: -2 },
+    jun: { income: 0.85, stability: 52, weariness: 0.6, tech: 1.15, recruit: 0.75, morale: 8, unjust: 0.6, ally: -10 },
+    the: { income: 0.9, stability: 60, weariness: 0.8, tech: 1.25, recruit: 0.9, morale: 10, unjust: 0.8, ally: -8 },
+    rep: { income: 1.0, stability: 62, weariness: 1.1, tech: 0.95, recruit: 1.0, morale: 2, unjust: 1.2, ally: 4 },
   },
   // Relation modifier between government types (row = them, col = you). Also drives alliance willingness.
   govAffinity: {
@@ -109,16 +112,28 @@ window.CONFIG = {
       opp: { trade: 5, nap: 0, defensive: 0, alliance: 0 },
     },
     proposalCooldownDays: 60,     // after a refusal
+    giftShareOfRevenue: 0.1,      // a gift costs this share of your yearly revenue
+    giftRelation: 12, giftMaxRelation: 60,
+    insultCooldownDays: 90,
+    inboxExpireDays: 30,
+    aiProposalChance: 0.06,       // monthly chance an AI country sends the player an offer
+    pactMinDays: 180,             // a pact younger than this costs double to cancel
   },
 
   trade: {
-    valueRate: 0.004,             // yearly value per side = rate * sqrt(gdpA * gdpB)
-    seaMult: 1.0, landMult: 0.85, transitMult: 0.85,
+    valueRate: 0.003,             // yearly value per side = rate * sqrt(gdpA * gdpB)
+    capOfOwnTax: 0.12,            // one deal is worth at most this share of your own tax base
+    startFill: 0.5,               // countries start with this share of their deal slots used
+    seaMult: 0.95, landMult: 1.1, transitMult: 0.88,
     distancePenaltyPerDay: 0.008, // sea route value lost per travel day
     maxDistancePenalty: 0.45,
     complementarityPerPoint: 0.03,// bonus per resource point one side has and the other lacks
     tariffLevels: [0, 0.1, 0.25],
     tariffRelationPenalty: 40,    // per 100% tariff, AI acceptance penalty
+    tariffVolumeLoss: 0.8,        // trade volume lost per 100% combined tariff
+    tariffCustomsShare: 0.8,      // share of the tariff you collect as customs revenue
+    tariffMonthlyRelation: 8,     // relations lost per month per 100% tariff you impose
+    maxTransitHops: 3,
     baseDeals: 3, dealsPerLog2Gdp: 1, maxDeals: 14,
     contestedRouteMult: 0.5,      // value kept on a route through a contested zone
     raidLossPerSubPower: 0.015,   // share of route value lost per enemy raider attack point

@@ -1,7 +1,7 @@
 // UI shell: top bar, side dock + panels, log, modals, toasts, tooltip, start flow.
 // Feature UIs register tabs with UI.tab({...}) and actions with UI.on(name, fn).
 const UI = {
-  tabs: [], active: 'realm', selected: null, actions: {}, interacting: false, logFilter: 'mine',
+  tabs: [], extras: [], active: 'realm', selected: null, actions: {}, interacting: false, logFilter: 'mine',
   tab(def) { this.tabs.push(def); this.tabs.sort((a, b) => a.order - b.order); },
   on(name, fn) { this.actions[name] = fn; },
   act(name, arg, el) { const f = this.actions[name]; if (f) { f(arg, el); this.refresh(true); MapView.dirty = true; } },
@@ -217,7 +217,7 @@ UI.tab({
       ['Territories', (G.owned[c.id] || []).length + ' · ' + U.num(c.area) + ' km²'],
     ]), 'chart');
     html += UI.section('Resources', UI.resBars(c), 'bolt');
-    if (UI.countryExtras) html += UI.countryExtras(c);
+    for (const f of UI.extras) html += f(c) || '';
     return html;
   },
 });

@@ -161,6 +161,26 @@ function labelPoint(polys) {
 }
 function slug(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'x'; }
 
+// A historical border vertex only counts as coast if real (modern) sea is within ~0.4 degrees:
+// rules out lake shores (Baikal) and gaps between historical polygons deep inland.
+let NE_LAND = null;
+function onLand(x, y) {
+  if (!NE_LAND) {
+    NE_LAND = [];
+    for (const f of NE.features) {
+      const g = f.geometry, polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+      for (const p of polys) { const bb = [180, 90, -180, -90]; for (const [a, b] of p[0]) { bb[0] = Math.min(bb[0], a); bb[1] = Math.min(bb[1], b); bb[2] = Math.max(bb[2], a); bb[3] = Math.max(bb[3], b); } NE_LAND.push([bb, p[0]]); }
+    }
+  }
+  for (const [bb, ring] of NE_LAND) if (x >= bb[0] && x <= bb[2] && y >= bb[1] && y <= bb[3] && pip(x, y, ring)) return true;
+  return false;
+}
+function nearOcean(x, y) {
+  const D = 0.45;
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; if (!onLand(x + Math.cos(a) * D, y + Math.sin(a) * D)) return true; }
+  return !onLand(x, y);
+}
+
 // ---------- adjacency + coastal zones (shared) ----------
 function topology(regions, landlockedSet) {
   const CELL = 0.5, EPS = 0.25, COAST = 0.2;
@@ -188,7 +208,7 @@ function topology(regions, landlockedSet) {
           if (d < COAST) nearOther = true;
         }
       }
-      if (!nearOther && !(landlockedSet && landlockedSet.has(r.id))) {
+      if (!nearOther && !(landlockedSet && landlockedSet.has(r.id)) && (landlockedSet || nearOcean(x, y))) {
         for (const z of SEA.zones) if (z.polys.some(p => pip(x, y, p))) zoneHits[ri][z.id] = (zoneHits[ri][z.id] || 0) + 1;
       }
     }
