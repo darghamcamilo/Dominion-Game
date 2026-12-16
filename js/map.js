@@ -1,19 +1,26 @@
-// Map: vector coastlines + a territory raster (one pixel per tile), ships, labels, event animations. Smooth zoom/pan, mouse and touch input.
+// Map: baked terrain and sea (Terrain), a vector coastline, a semi-transparent owner overlay with thin borders,
+// top-down sprites for buildings, ships and trains, labels that scale and fade, event animations. Smooth zoom/pan, mouse and touch input.
 const MapView = {
   canvas: null, ctx: null, dpr: 1, w: 0, h: 0, fit: 1,
   view: { scale: 1, ox: 0, oy: 0 }, goal: null, dirty: true,
   onGesture: null, onPan: null,
+  // Map colours per era theme. Defaults here; css/theme.css can override any of them with --map-<name> tokens.
   THEMES: {
-    parchment: { bg: '#2a2219', oceanA: '#c4d6c8', oceanB: '#9ebfb2', wave: 'rgba(70,100,90,.16)', rim: '#4b3c2b', outline: '#4a3a29',
-      shadow: 'rgba(58,40,20,.35)', label: '#2f2418', halo: 'rgba(250,242,222,.92)', grat: 'rgba(80,90,70,.16)', land: '#eee3c8', dot: 'rgba(120,100,70,.28)' },
-    sepia: { bg: '#23201c', oceanA: '#bfd1d4', oceanB: '#8fb0b9', wave: 'rgba(50,80,90,.15)', rim: '#3c3833', outline: '#36322c',
-      shadow: 'rgba(30,25,20,.35)', label: '#25211c', halo: 'rgba(248,244,236,.92)', grat: 'rgba(60,70,75,.15)', land: '#e9e2d2', dot: 'rgba(90,80,60,.25)' },
-    cold: { bg: '#1b2129', oceanA: '#9cc3dc', oceanB: '#6797bb', wave: 'rgba(30,60,90,.15)', rim: '#24303c', outline: '#26313c',
-      shadow: 'rgba(15,25,35,.4)', label: '#1b2530', halo: 'rgba(245,249,252,.92)', grat: 'rgba(40,70,100,.14)', land: '#e6e6df', dot: 'rgba(70,70,70,.25)' },
-    modern: { bg: '#18202a', oceanA: '#8cc4e8', oceanB: '#4f8fc6', wave: 'rgba(20,60,110,.14)', rim: '#1d2a38', outline: '#1f2b37',
-      shadow: 'rgba(10,25,45,.4)', label: '#18212b', halo: 'rgba(255,255,255,.94)', grat: 'rgba(30,70,120,.13)', land: '#ebe8e0', dot: 'rgba(70,70,70,.25)' },
+    parchment: { bg: '#241c14', rim: 'rgba(60,44,28,.55)', coast: 'rgba(58,44,30,.62)', label: '#3a2c1d', halo: 'rgba(246,238,218,.78)', labelFont: 'Cinzel' },
+    sepia: { bg: '#1f1c18', rim: 'rgba(40,36,30,.5)', coast: 'rgba(40,40,38,.55)', label: '#26221c', halo: 'rgba(246,242,232,.78)', labelFont: 'Cinzel' },
+    cold: { bg: '#151b22', rim: 'rgba(20,32,44,.55)', coast: 'rgba(24,34,44,.55)', label: '#1b2530', halo: 'rgba(244,248,251,.8)', labelFont: 'Inter' },
+    modern: { bg: '#121a23', rim: 'rgba(12,26,40,.6)', coast: 'rgba(18,30,42,.55)', label: '#16202b', halo: 'rgba(255,255,255,.8)', labelFont: 'Inter' },
   },
-  get T() { return this.THEMES[(G.E && G.E.theme) || 'modern']; },
+  get T() {
+    const id = (G.E && G.E.theme) || 'modern';
+    if (this._T && this._Tid === id) return this._T;
+    const T = { ...this.THEMES[id] };
+    try { // design tokens from css/theme.css win over the defaults
+      const cs = getComputedStyle(document.body);
+      for (const k of Object.keys(T)) { const v = cs.getPropertyValue('--map-' + k).trim(); if (v) T[k] = v.replace(/^["']|["']$/g, ''); }
+    } catch (e) { /* no styles (tests) */ }
+    this._Tid = id; return (this._T = T);
+  },
 
   init(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d');
@@ -34,7 +41,7 @@ const MapView = {
     this.clamp(this.view);
   },
 
-  // Build vector paths and the territory raster for the current era.
+  // Build vector paths, the terrain texture and the territory rasters for the current era.
   build() {
     const g = G.g;
     const land = new Path2D();
@@ -45,14 +52,18 @@ const MapView = {
     for (let lat = 90; lat >= -90; lat -= 3) pts.push(U.proj(-180, lat));
     pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); s.closePath();
     this.sphere = s;
-    const gr = new Path2D();
-    for (let lon = -150; lon <= 150; lon += 30) for (let lat = -80; lat <= 80; lat += 2) { const [x, y] = U.proj(lon, lat); lat === -80 ? gr.moveTo(x, y) : gr.lineTo(x, y); }
-    for (let lat = -60; lat <= 60; lat += 30) for (let lon = -180; lon <= 180; lon += 3) { const [x, y] = U.proj(lon, lat); lon === -180 ? gr.moveTo(x, y) : gr.lineTo(x, y); }
-    this.grat = gr;
+    this._T = null;
+    this.terrain = Terrain.bake(land, (G.E && G.E.theme) || 'modern');
+    // territory: one pixel per tile for far zoom, and a 3x upscaled copy (Scale3x, so edges run diagonally) for near zoom
+    const up = CONFIG.map.up;
     this.terr = document.createElement('canvas'); this.terr.width = g.cols; this.terr.height = g.rows;
     this.tctx = this.terr.getContext('2d');
     this.img = this.tctx.createImageData(g.cols, g.rows);
-    this.wave = null; this.dots = null; this.baseKey = null;
+    this.hterr = document.createElement('canvas'); this.hterr.width = g.cols * up; this.hterr.height = g.rows * up;
+    this.htctx = this.hterr.getContext('2d');
+    this.himg = this.htctx.createImageData(g.cols * up, g.rows * up);
+    this.hown = new Int16Array(g.cols * up * g.rows * up).fill(-1);
+    this.box = null; this.hbox = null; this.baseKey = null; this.terrVer = 0; this.borderKey = null;
     this.dirty = true;
   },
   smoothRing(p, pts) {
@@ -63,40 +74,104 @@ const MapView = {
     p.closePath();
   },
 
-  // ---------------------------------------------------------------- territory raster
-  paintCell(c) {
-    const S = G.S, own = S.owner, o = own[c], d = this.img.data, k = c * 4, g = G.g;
-    if (o <= 0) { d[k + 3] = 0; return; }
-    const col = S.C[o].rgb;
-    let edge = false, other = 0;
+  // ---------------------------------------------------------------- territory rasters
+  // Owner used for drawing: water tiles next to land take a land neighbour's owner, so colour reaches the vector coastline.
+  eff(c) {
+    const S = G.S, g = G.g, o = S.owner[c];
+    if (g.region[c] >= 0) return o;
     const cols = g.cols, i = c % cols;
-    const chk = (n) => { const x = own[n]; if (x >= 0 && x !== o) { edge = true; other = x; } };
-    if (i > 0) chk(c - 1); if (i < cols - 1) chk(c + 1); if (c >= cols) chk(c - cols); if (c < g.N - cols) chk(c + cols);
-    if (edge && o === S.player) { d[k] = 255; d[k + 1] = 205; d[k + 2] = 60; d[k + 3] = 255; return; }
-    const f = edge ? (other > 0 && G.rel(o, other).war ? 0.5 : 0.68) : 1;
-    d[k] = col[0] * f; d[k + 1] = col[1] * f; d[k + 2] = col[2] * f; d[k + 3] = 255;
+    let best = -1;
+    if (i > 0 && g.region[c - 1] >= 0) best = Math.max(best, S.owner[c - 1]);
+    if (i < cols - 1 && g.region[c + 1] >= 0) best = Math.max(best, S.owner[c + 1]);
+    if (c >= cols && g.region[c - cols] >= 0) best = Math.max(best, S.owner[c - cols]);
+    if (c < g.N - cols && g.region[c + cols] >= 0) best = Math.max(best, S.owner[c + cols]);
+    return best;
+  },
+  edgeColor(o, x, d, k, a) {
+    const S = G.S;
+    if (o === S.player || x === S.player) { d[k] = 255; d[k + 1] = 204; d[k + 2] = 64; d[k + 3] = a; return; }
+    if (x > 0 && G.rel(o, x).war) { d[k] = 214; d[k + 1] = 54; d[k + 2] = 40; d[k + 3] = a; return; }
+    const col = S.C[o].rgb; d[k] = col[0] * 0.42; d[k + 1] = col[1] * 0.42; d[k + 2] = col[2] * 0.42; d[k + 3] = a * 0.78;
+  },
+  // Far-zoom raster: fill at the overlay strength, a one-tile border line where the owner changes.
+  paintCell(c) {
+    const S = G.S, d = this.img.data, k = c * 4, g = G.g, o = this.eff(c);
+    if (o <= 0) { d[k + 3] = 0; return; }
+    const cols = g.cols, i = c % cols, own = S.owner;
+    let other = -2;
+    const chk = (n) => { if (g.region[n] < 0) return; const x = own[n]; if (x !== o && (other === -2 || x > other)) other = x; };
+    if (g.region[c] >= 0) { if (i > 0) chk(c - 1); if (i < cols - 1) chk(c + 1); if (c >= cols) chk(c - cols); if (c < g.N - cols) chk(c + cols); }
+    if (other >= 0 && (o > other || o === S.player) && other !== S.player) { this.edgeColor(o, other, d, k, 235); return; }
+    const col = S.C[o].rgb, a = Math.round(CONFIG.map.ownerAlpha * 255);
+    d[k] = col[0]; d[k + 1] = col[1]; d[k + 2] = col[2]; d[k + 3] = a;
+  },
+  // Near-zoom raster: Scale3x on the owner grid, then fill and a one-subpixel border.
+  subBlock(c) {
+    const g = G.g, cols = g.cols, rows = g.rows, i = c % cols, j = (c / cols) | 0, up = 3, HW = cols * up;
+    const at = (di, dj) => { const ii = i + di, jj = j + dj; return ii < 0 || jj < 0 || ii >= cols || jj >= rows ? -1 : this.eff(jj * cols + ii); };
+    const A = at(-1, -1), B = at(0, -1), C = at(1, -1), D = at(-1, 0), E = at(0, 0), F = at(1, 0), Gg = at(-1, 1), H = at(0, 1), I = at(1, 1);
+    let e0 = E, e1 = E, e2 = E, e3 = E, e5 = E, e6 = E, e7 = E, e8 = E;
+    if (B !== H && D !== F) {
+      e0 = D === B ? D : E;
+      e1 = (D === B && E !== C) || (B === F && E !== A) ? B : E;
+      e2 = B === F ? F : E;
+      e3 = (D === B && E !== Gg) || (D === H && E !== A) ? D : E;
+      e5 = (B === F && E !== I) || (H === F && E !== C) ? F : E;
+      e6 = D === H ? D : E;
+      e7 = (D === H && E !== I) || (H === F && E !== Gg) ? H : E;
+      e8 = H === F ? F : E;
+    }
+    const h = this.hown, r0 = (j * up) * HW + i * up;
+    h[r0] = e0; h[r0 + 1] = e1; h[r0 + 2] = e2;
+    h[r0 + HW] = e3; h[r0 + HW + 1] = E; h[r0 + HW + 2] = e5;
+    h[r0 + 2 * HW] = e6; h[r0 + 2 * HW + 1] = e7; h[r0 + 2 * HW + 2] = e8;
+  },
+  colorBlock(c) { // fill only: borders close in are drawn as vector lines (drawBorders)
+    const g = G.g, cols = g.cols, up = 3, HW = cols * up, i = c % cols, j = (c / cols) | 0;
+    const h = this.hown, d = this.himg.data, S = G.S, a = Math.round(CONFIG.map.ownerAlpha * 255);
+    for (let y = j * up; y < j * up + up; y++) for (let x = i * up; x < i * up + up; x++) {
+      const p = y * HW + x, k = p * 4, o = h[p];
+      if (o <= 0) { d[k + 3] = 0; continue; }
+      const col = S.C[o].rgb; d[k] = col[0]; d[k + 1] = col[1]; d[k + 2] = col[2]; d[k + 3] = a;
+    }
   },
   repaint() {
     if (!this.img || !G.S) return;
-    for (let c = 0; c < G.g.N; c++) this.paintCell(c);
-    this.box = [0, 0, G.g.cols - 1, G.g.rows - 1];
-    this.dirty = true;
+    const g = G.g;
+    for (let c = 0; c < g.N; c++) { this.paintCell(c); this.subBlock(c); }
+    for (let c = 0; c < g.N; c++) this.colorBlock(c);
+    this.box = [0, 0, g.cols - 1, g.rows - 1]; this.hbox = [0, 0, g.cols - 1, g.rows - 1];
+    this.terrVer++; this.dirty = true;
   },
   touch(c) {
     if (!this.img) return;
-    const g = G.g;
-    this.paintCell(c);
-    Grid.each4(g, c, (n) => this.paintCell(n));
-    const i = c % g.cols, j = (c / g.cols) | 0, b = this.box;
-    if (!b) this.box = [i - 1, j - 1, i + 1, j + 1];
-    else { b[0] = Math.min(b[0], i - 1); b[1] = Math.min(b[1], j - 1); b[2] = Math.max(b[2], i + 1); b[3] = Math.max(b[3], j + 1); }
-    this.dirty = true;
+    const g = G.g, cols = g.cols, i = c % cols, j = (c / cols) | 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= cols || jj >= g.rows) continue;
+      const n = jj * cols + ii; this.paintCell(n); this.subBlock(n);
+    }
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= cols || jj >= g.rows) continue;
+      this.colorBlock(jj * cols + ii);
+    }
+    const grow = (b, r) => (b ? [Math.min(b[0], i - r), Math.min(b[1], j - r), Math.max(b[2], i + r), Math.max(b[3], j + r)] : [i - r, j - r, i + r, j + r]);
+    this.box = grow(this.box, 1); this.hbox = grow(this.hbox, 1);
+    this.terrVer++; this.dirty = true;
   },
   flush() {
-    const b = this.box; if (!b) return;
-    const g = G.g, x = Math.max(0, b[0]), y = Math.max(0, b[1]);
-    this.tctx.putImageData(this.img, 0, 0, x, y, Math.min(g.cols - 1, b[2]) - x + 1, Math.min(g.rows - 1, b[3]) - y + 1);
-    this.box = null;
+    const g = G.g, up = 3;
+    let b = this.box;
+    if (b) {
+      const x = Math.max(0, b[0]), y = Math.max(0, b[1]);
+      this.tctx.putImageData(this.img, 0, 0, x, y, Math.min(g.cols - 1, b[2]) - x + 1, Math.min(g.rows - 1, b[3]) - y + 1);
+      this.box = null;
+    }
+    b = this.hbox;
+    if (b) {
+      const x = Math.max(0, b[0]), y = Math.max(0, b[1]);
+      this.htctx.putImageData(this.himg, 0, 0, x * up, y * up, (Math.min(g.cols - 1, b[2]) - x + 1) * up, (Math.min(g.rows - 1, b[3]) - y + 1) * up);
+      this.hbox = null;
+    }
   },
 
   // ---------------------------------------------------------------- view
@@ -293,39 +368,29 @@ const MapView = {
   },
 
   // ---------------------------------------------------------------- drawing
-  getWave(cx) {
-    if (this.wave) return this.wave;
-    const T = this.T, p = document.createElement('canvas'); p.width = 64; p.height = 36;
-    const x = p.getContext('2d'); x.strokeStyle = T.wave; x.lineWidth = 1.4; x.lineCap = 'round';
-    for (const [ox, oy] of [[6, 10], [38, 28]]) { x.beginPath(); x.moveTo(ox, oy); x.quadraticCurveTo(ox + 5, oy - 4, ox + 10, oy); x.quadraticCurveTo(ox + 15, oy + 4, ox + 20, oy); x.stroke(); }
-    return (this.wave = cx.createPattern(p, 'repeat'));
-  },
-  getDots(cx) {
-    if (this.dots) return this.dots;
-    const p = document.createElement('canvas'); p.width = 10; p.height = 10;
-    const x = p.getContext('2d'); x.fillStyle = this.T.dot; x.beginPath(); x.arc(3, 3, 1, 0, 7); x.arc(8, 8, 1, 0, 7); x.fill();
-    return (this.dots = cx.createPattern(p, 'repeat'));
-  },
   draw() {
     if (!G.S || !this.land) return;
     this.animate();
     this.flush();
-    const ctx = this.ctx, v = this.view, d = this.dpr, s = v.scale, g = G.g;
+    const ctx = this.ctx, v = this.view, d = this.dpr, s = v.scale, g = G.g, z = s / this.fit;
     const key = [s, v.ox, v.oy, this.w, this.h, d, G.eraId].join();
     if (key !== this.baseKey) { this.renderBase(); this.baseKey = key; }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.base, 0, 0);
-    // territory raster, cut to the coastline with the cached land mask
-    const tc = this.tlayer.getContext('2d');
+    this.drawWater(ctx);
+    // owner overlay, cut to the coastline with the cached land mask
+    const tc = this.tlayer.getContext('2d'), near = z >= CONFIG.map.nearZoom;
     tc.globalCompositeOperation = 'source-over';
     tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, this.tlayer.width, this.tlayer.height);
     tc.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
-    tc.imageSmoothingEnabled = s / this.fit < 6;
-    tc.drawImage(this.terr, g.x0, g.y0, g.cols * g.cs, g.rows * g.cs);
+    tc.imageSmoothingEnabled = true;
+    tc.drawImage(near ? this.hterr : this.terr, g.x0, g.y0, g.cols * g.cs, g.rows * g.cs);
     tc.setTransform(1, 0, 0, 1, 0, 0);
     tc.globalCompositeOperation = 'destination-in';
     tc.drawImage(this.mask, 0, 0);
     ctx.drawImage(this.tlayer, 0, 0);
+    if (near) this.drawBorders(ctx);
+    ctx.drawImage(this.coast, 0, 0);
     ctx.setTransform(d, 0, 0, d, 0, 0);
     this.drawRoutes(ctx);
     this.drawWarfare(ctx);
@@ -335,37 +400,128 @@ const MapView = {
     this.drawLabels(ctx);
     this.dirty = false;
     this.drawEffects(ctx);
+    if (CONFIG.map.water && !this.still) this.dirty = true; // the sea keeps moving
     if (typeof UI !== 'undefined' && Main.mode === 'game') UI.follow();
   },
-  // Ocean, coasts and empty land: only redrawn when the view moves.
+  // Borders close in: marching squares over the tile centres in view, so lines run between tiles and cut corners diagonally.
+  // Cached in a layer until the view or the territory changes (at most every 120 ms while borders move).
+  drawBorders(ctx) {
+    const v = this.view, d = this.dpr, W = this.canvas.width, H = this.canvas.height, now = performance.now();
+    if (!this.blayer) this.blayer = document.createElement('canvas');
+    if (this.blayer.width !== W || this.blayer.height !== H) { this.blayer.width = W; this.blayer.height = H; this.borderKey = null; }
+    const vkey = [v.scale, v.ox, v.oy, W, H].join();
+    const stale = this.borderKey !== vkey + '|' + this.terrVer;
+    if (stale && (this.borderKey == null || !this.borderKey.startsWith(vkey) || now - (this._bT || 0) > 120)) {
+      this._bT = now; this.borderKey = vkey + '|' + this.terrVer;
+      const g = G.g, S = G.S, cols = g.cols, rows = g.rows, cs = g.cs, s = v.scale;
+      const [wx0, wy0] = this.toWorld(0, 0), [wx1, wy1] = this.toWorld(this.w, this.h);
+      const i0 = Math.max(0, Math.floor((wx0 - g.x0) / cs) - 1), i1 = Math.min(cols - 2, Math.ceil((wx1 - g.x0) / cs) + 1);
+      const j0 = Math.max(0, Math.floor((wy0 - g.y0) / cs) - 1), j1 = Math.min(rows - 2, Math.ceil((wy1 - g.y0) / cs) + 1);
+      const P = S.player, paths = [new Path2D(), new Path2D(), new Path2D()]; // dark, war, yours
+      const kind = (a, b) => (a === P || b === P ? 2 : a > 0 && b > 0 && G.rel(a, b).war ? 1 : 0);
+      const diff = (a, b) => a !== b && a >= 0 && b >= 0 && (a > 0 || b > 0);
+      const effRow = new Int16Array((i1 - i0 + 2) * 2);
+      let prev = null;
+      const rowOf = (j) => { const r = new Int16Array(i1 - i0 + 2); for (let i = i0; i <= i1 + 1; i++) r[i - i0] = this.eff(j * cols + i); return r; };
+      prev = rowOf(j0);
+      const sx = (i) => (g.x0 + (i + 0.5) * cs) * s + v.ox, sy = (j) => (g.y0 + (j + 0.5) * cs) * s + v.oy;
+      for (let j = j0; j <= j1; j++) {
+        const next = rowOf(j + 1);
+        for (let i = i0; i <= i1; i++) {
+          const a = prev[i - i0], b = prev[i - i0 + 1], c = next[i - i0], e = next[i - i0 + 1]; // a b / c e
+          const top = diff(a, b), bot = diff(c, e), lef = diff(a, c), rig = diff(b, e);
+          const n = top + bot + lef + rig; if (n < 2) continue;
+          const x0 = sx(i), y0 = sy(j), x1 = x0 + cs * s, y1 = y0 + cs * s, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+          const pts = [];
+          if (top) pts.push([mx, y0, kind(a, b)]); if (rig) pts.push([x1, my, kind(b, e)]);
+          if (bot) pts.push([mx, y1, kind(c, e)]); if (lef) pts.push([x0, my, kind(a, c)]);
+          if (n === 2) { const k = Math.max(pts[0][2], pts[1][2]); paths[k].moveTo(pts[0][0], pts[0][1]); paths[k].lineTo(pts[1][0], pts[1][1]); }
+          else for (const [px, py, k] of pts) { paths[k].moveTo(px, py); paths[k].lineTo(mx, my); }
+        }
+        prev = next;
+      }
+      const bc = this.blayer.getContext('2d');
+      bc.setTransform(1, 0, 0, 1, 0, 0); bc.clearRect(0, 0, W, H); bc.setTransform(d, 0, 0, d, 0, 0);
+      bc.lineCap = 'round'; bc.lineJoin = 'round';
+      const z = s / this.fit, lw = U.clamp(0.8 + z * 0.03, 0.9, 1.6);
+      bc.strokeStyle = 'rgba(28,24,20,.55)'; bc.lineWidth = lw; bc.stroke(paths[0]);
+      bc.strokeStyle = 'rgba(210,50,38,.95)'; bc.lineWidth = lw * 1.5; bc.stroke(paths[1]);
+      bc.strokeStyle = 'rgba(60,40,0,.35)'; bc.lineWidth = lw * 2.6; bc.stroke(paths[2]);
+      bc.strokeStyle = '#ffcc40'; bc.lineWidth = lw * 1.5; bc.stroke(paths[2]);
+      // keep lines on land
+      bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalCompositeOperation = 'destination-in'; bc.drawImage(this.mask, 0, 0); bc.globalCompositeOperation = 'source-over';
+    }
+    ctx.drawImage(this.blayer, 0, 0);
+  },
+  get still() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } },
+  // Light moving over the sea: two drifting layers of soft highlights, masked to open water.
+  drawWater(ctx) {
+    if (!CONFIG.map.water) return;
+    const d = this.dpr, v = this.view, s = v.scale, t = performance.now() / 1000, wc = this.wlayer.getContext('2d');
+    const tex = Terrain.water(), z = s / this.fit;
+    if (!this._wpat || this._wctx !== wc) { this._wpat = wc.createPattern(tex, 'repeat'); this._wctx = wc; }
+    wc.globalCompositeOperation = 'source-over';
+    wc.setTransform(1, 0, 0, 1, 0, 0); wc.clearRect(0, 0, this.wlayer.width, this.wlayer.height);
+    // pattern scale follows zoom in steps of two, cross-faded, so ripples keep a steady screen size
+    const lv = Math.log2(Math.max(1, z)), l0 = Math.floor(lv), f = lv - l0;
+    for (const [lvl, a] of [[l0, 1 - f], [l0 + 1, f]]) {
+      if (a < 0.02) continue;
+      const k = s / Math.pow(2, lvl) / 260, ph = (t * 0.018) % 1;
+      for (const [dx, dy, al] of [[ph, ph * 0.6, 0.55], [-ph * 0.8, ph * 0.35, 0.45]]) {
+        this._wpat.setTransform(new DOMMatrix().translate(d * v.ox, d * v.oy).scale(d * k * 256).translate(dx, dy).scale(1 / 256));
+        wc.globalAlpha = a * al; wc.fillStyle = this._wpat; wc.fillRect(0, 0, this.wlayer.width, this.wlayer.height);
+      }
+    }
+    wc.globalAlpha = 1; wc.globalCompositeOperation = 'destination-in'; wc.drawImage(this.wmask, 0, 0);
+    ctx.save(); ctx.globalAlpha = 0.5; ctx.drawImage(this.wlayer, 0, 0); ctx.restore();
+  },
+  // Sea, terrain, land shadow: only redrawn when the view moves. Also builds the land mask, the open-water mask and the coastline layer.
   renderBase() {
     const W = this.canvas.width, H = this.canvas.height;
-    for (const k of ['base', 'mask', 'tlayer']) {
+    for (const k of ['base', 'mask', 'tlayer', 'wlayer', 'wmask', 'coast']) {
       if (!this[k]) this[k] = document.createElement('canvas');
       if (this[k].width !== W || this[k].height !== H) { this[k].width = W; this[k].height = H; }
     }
-    const ctx = this.base.getContext('2d'), T = this.T, v = this.view, d = this.dpr, s = v.scale;
-    const Wt = () => ctx.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
-    const Sx = () => ctx.setTransform(d, 0, 0, d, 0, 0);
-    Sx(); ctx.fillStyle = T.bg; ctx.fillRect(0, 0, this.w, this.h);
-    Wt();
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 30 * d; ctx.shadowOffsetY = 8 * d;
-    const grad = ctx.createLinearGradient(0, -1.4, 0, 1.4); grad.addColorStop(0, T.oceanA); grad.addColorStop(1, T.oceanB);
-    ctx.fillStyle = grad; ctx.fill(this.sphere);
-    ctx.restore();
+    const ctx = this.base.getContext('2d'), T = this.T, v = this.view, d = this.dpr, s = v.scale, tx = this.terrain, z = s / this.fit;
+    const Wt = (c) => c.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = T.bg; ctx.fillRect(0, 0, W, H);
+    Wt(ctx);
+    // the globe drops a soft shadow on the backdrop
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 36 * d; ctx.shadowOffsetY = 10 * d; ctx.fillStyle = '#2a3a48'; ctx.fill(this.sphere); ctx.restore();
     ctx.save(); ctx.clip(this.sphere);
-    Sx(); ctx.fillStyle = this.getWave(ctx); ctx.fillRect(0, 0, this.w, this.h); Wt();
-    ctx.strokeStyle = T.grat; ctx.lineWidth = 1 / s; ctx.stroke(this.grat);
-    ctx.save(); ctx.translate(0, 3 / s); ctx.fillStyle = T.shadow; ctx.fill(this.land); ctx.restore();
-    ctx.strokeStyle = T.outline; ctx.lineWidth = 2.6 / s; ctx.lineJoin = 'round'; ctx.stroke(this.land);
-    ctx.fillStyle = T.land; ctx.fill(this.land);
-    const pat = this.getDots(ctx); pat.setTransform(new DOMMatrix().scale(1 / s)); ctx.fillStyle = pat; ctx.fill(this.land);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(tx.img, tx.x0, tx.y0, tx.w, tx.h);
+    // close in, a fine grain keeps the land from looking smeared (two scales cross-faded with zoom)
+    if (z > 1.6) {
+      const gp = ctx.createPattern(Terrain.grain(), 'repeat'), lv = Math.log2(z), l0 = Math.floor(lv), f = lv - l0;
+      ctx.save(); ctx.clip(this.land); ctx.globalCompositeOperation = 'overlay';
+      for (const [lvl, a] of [[l0, 1 - f], [l0 + 1, f]]) {
+        const k = 0.012 / Math.pow(2, lvl - 1);
+        gp.setTransform(new DOMMatrix().scale(k / 128 * 2));
+        ctx.globalAlpha = a * U.clamp((z - 1.6) / 2, 0, 1) * 0.55; ctx.fillStyle = gp; ctx.fillRect(tx.x0, tx.y0, tx.w, tx.h);
+      }
+      ctx.restore();
+    }
     ctx.restore();
-    Wt(); ctx.strokeStyle = T.rim; ctx.lineWidth = 2.5 / s; ctx.stroke(this.sphere);
+    // globe rim
+    Wt(ctx); ctx.strokeStyle = T.rim; ctx.lineWidth = 1.5 / s; ctx.stroke(this.sphere);
+    ctx.save(); ctx.clip(this.sphere); ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 6 / s; ctx.stroke(this.sphere); ctx.restore();
+    // masks: land (for the owner overlay) and open water (for the moving light)
     const m = this.mask.getContext('2d');
-    m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, this.mask.width, this.mask.height);
-    m.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy); m.fillStyle = '#fff'; m.fill(this.land);
+    m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, W, H);
+    Wt(m); m.fillStyle = '#fff'; m.fill(this.land);
+    const wm = this.wmask.getContext('2d');
+    wm.globalCompositeOperation = 'source-over';
+    wm.setTransform(1, 0, 0, 1, 0, 0); wm.clearRect(0, 0, W, H);
+    Wt(wm); wm.fillStyle = '#fff'; wm.fill(this.sphere);
+    wm.setTransform(1, 0, 0, 1, 0, 0); wm.globalCompositeOperation = 'destination-out'; wm.drawImage(this.mask, 0, 0);
+    // coastline: thin and crisp, a hair thicker close in, with a faint light edge on the water side
+    const cc = this.coast.getContext('2d');
+    cc.setTransform(1, 0, 0, 1, 0, 0); cc.clearRect(0, 0, W, H);
+    Wt(cc); cc.lineJoin = 'round';
+    cc.strokeStyle = 'rgba(255,255,255,.32)'; cc.lineWidth = U.clamp(0.9 + z * 0.08, 1, 2.4) * 2.4 / s; cc.stroke(this.land);
+    cc.globalCompositeOperation = 'destination-out'; cc.fillStyle = '#000'; cc.fill(this.land); cc.globalCompositeOperation = 'source-over';
+    cc.strokeStyle = T.coast; cc.lineWidth = U.clamp(0.7 + z * 0.05, 0.8, 1.6) / s; cc.stroke(this.land);
   },
   // Rail lines and the player's sea lanes, cached in their own layer until the view or the routes change.
   drawRoutes(ctx) {
@@ -382,14 +538,14 @@ const MapView = {
       const step = z < 1.5 ? 4 : z < 4 ? 2 : 1;
       const line = (path) => { rc.beginPath(); for (let k = 0; k < path.length; k += step) { const [x, y] = this.cellScreen(path[k]); k ? rc.lineTo(x, y) : rc.moveTo(x, y); } const [x, y] = this.cellScreen(path[path.length - 1]); rc.lineTo(x, y); };
       const rails = S.routes.filter((r) => r.rail).map((r) => r.rail).concat((S.lines || []).map((l) => l.rail));
-      if (z >= 2) { // sleepers
-        rc.setLineDash([1.2, 3.4]); rc.lineWidth = Math.min(6, 2 + z * 0.6); rc.strokeStyle = 'rgba(70,50,30,.32)';
+      if (z >= 3) { // ties close in
+        rc.setLineDash([0.9, 2.6]); rc.lineWidth = Math.min(5, 1.5 + z * 0.3); rc.strokeStyle = 'rgba(60,46,34,.28)';
         for (const p of rails) { line(p); rc.stroke(); }
         rc.setLineDash([]);
       }
-      rc.lineWidth = z < 1.5 ? 0.9 : 1.4; rc.strokeStyle = z < 1.5 ? 'rgba(70,50,30,.35)' : 'rgba(55,40,25,.7)';
+      rc.lineWidth = z < 1.5 ? 0.6 : z < 4 ? 0.9 : 1.2; rc.strokeStyle = z < 1.5 ? 'rgba(48,40,32,.22)' : 'rgba(48,40,32,.5)';
       for (const p of rails) { line(p); rc.stroke(); }
-      rc.setLineDash([3, 5]); rc.lineWidth = 1.2; rc.strokeStyle = 'rgba(255,255,255,.45)';
+      rc.setLineDash([2, 6]); rc.lineWidth = 1; rc.strokeStyle = 'rgba(255,255,255,.38)';
       for (const r of S.routes) { if (!r.path || (r.a !== P && r.b !== P)) continue; line(r.path); rc.stroke(); }
       rc.setLineDash([]);
     }
@@ -398,73 +554,94 @@ const MapView = {
   // Ships and trains. Zoomed out, trade boats and trains are drawn as batched dots (and thinned if there are very many);
   // the number of routes is never limited.
   drawShips(ctx) {
-    const S = G.S, z = this.view.scale / this.fit, art = G.E.shipArt, far = z < 1.8;
+    const S = G.S, z = this.view.scale / this.fit, art = G.E.shipArt, far = z < 1.8, t = performance.now();
     const traffic = [], navy = [];
     for (const sh of S.ships) (sh.kind === 'trade' || sh.kind === 'train' ? traffic : navy).push(sh);
     const pos = (sh) => { const [gx, gy] = G.shipPos(sh); return this.gridScreen(gx, gy); };
-    const on = (x, y) => x > -20 && y > -20 && x < this.w + 20 && y < this.h + 20;
+    const on = (x, y) => x > -30 && y > -30 && x < this.w + 30 && y < this.h + 30;
+    const heading = (sh, x, y) => {
+      if (sh.kind === 'war') return sh.dir || 0;
+      const [gx2, gy2] = G.shipPos({ ...sh, pos: sh.pos + 1 }), [x2, y2] = this.gridScreen(gx2, gy2);
+      const a = Math.atan2(y2 - y, x2 - x);
+      // ease the heading so ships turn instead of snapping
+      if (sh._a == null || !isFinite(sh._a)) sh._a = a;
+      let da = a - sh._a; da = Math.atan2(Math.sin(da), Math.cos(da)); sh._a += da * 0.2;
+      return sh._a;
+    };
     if (far) {
       const stride = Math.max(1, Math.ceil(traffic.length / 900)), byColor = new Map();
       for (let k = 0; k < traffic.length; k += stride) {
         const sh = traffic[k], [x, y] = pos(sh); if (!on(x, y)) continue;
-        const c = S.C[sh.owner].color; if (!byColor.has(c)) byColor.set(c, []); byColor.get(c).push(x, y, sh.kind === 'train');
+        const c = S.C[sh.owner].color; if (!byColor.has(c)) byColor.set(c, []); byColor.get(c).push(x, y);
       }
-      ctx.lineWidth = 0.8; ctx.strokeStyle = 'rgba(20,20,20,.7)';
       for (const [c, a] of byColor) {
+        ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.beginPath();
+        for (let k = 0; k < a.length; k += 2) { ctx.moveTo(a[k] + 1.9, a[k + 1]); ctx.arc(a[k], a[k + 1], 1.9, 0, 7); }
+        ctx.fill();
         ctx.fillStyle = c; ctx.beginPath();
-        for (let k = 0; k < a.length; k += 3) a[k + 2] ? ctx.rect(a[k] - 2.2, a[k + 1] - 1.3, 4.4, 2.6) : ctx.rect(a[k] - 1.6, a[k + 1] - 1.6, 3.2, 3.2);
-        ctx.fill(); ctx.stroke();
+        for (let k = 0; k < a.length; k += 2) { ctx.moveTo(a[k] + 1.2, a[k + 1]); ctx.arc(a[k], a[k + 1], 1.2, 0, 7); }
+        ctx.fill();
       }
     } else {
+      const size = U.clamp(0.7 + z * 0.09, 0.75, 2.4);
       for (const sh of traffic) {
         const [x, y] = pos(sh); if (!on(x, y)) continue;
-        const [gx2, gy2] = G.shipPos({ ...sh, pos: sh.pos + 1 }), [x2, y2] = this.gridScreen(gx2, gy2);
-        const size = U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-        if (sh.kind === 'train') Trains.draw(ctx, x, y, Math.atan2(y2 - y, x2 - x), 4.2 * size, S.C[sh.owner].color);
-        else Ships.draw(ctx, x, y, 6 * size, x2 >= x ? 1 : -1, 'trade', art, S.C[sh.owner].color, false);
+        const a = heading(sh, x, y);
+        if (sh.kind === 'train') Trains.draw(ctx, x, y, a, 2.6 * size, S.C[sh.owner].color);
+        else Ships.draw(ctx, x, y, 5 * size, a, 'trade', art, S.C[sh.owner].color, false, t);
       }
     }
     const sel = typeof UI !== 'undefined' ? UI.selShip : null;
     if (sel && !sel.dead && sel.order) { // planned course of the selected warship
-      ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = 'rgba(255,211,77,.9)'; ctx.lineWidth = 2; ctx.beginPath();
+      ctx.save(); ctx.setLineDash([4, 6]); ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,214,96,.95)'; ctx.lineWidth = 2; ctx.beginPath();
       const [sx, sy] = pos(sel); ctx.moveTo(sx, sy);
       for (let k = sel.order.k; k < sel.order.path.length; k += 2) { const [px, py] = this.cellScreen(sel.order.path[k]); ctx.lineTo(px, py); }
       ctx.stroke(); ctx.restore();
     }
     for (const sh of navy) {
       const [x, y] = pos(sh); if (!on(x, y)) continue;
-      if (sh === sel && !sh.dead) { ctx.save(); ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke(); ctx.restore(); }
-      let dir = 1;
-      if (sh.kind === 'war') dir = Math.cos(sh.dir || 0) >= 0 ? 1 : -1;
-      else { const [gx, gy] = G.shipPos(sh), [nx] = G.shipPos({ ...sh, pos: sh.pos + 1 }); dir = nx >= gx ? 1 : -1; }
-      const size = (sh.kind === 'war' ? 9 : 7.5) * U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-      Ships.draw(ctx, x, y, size, dir, sh.kind, art, S.C[sh.owner].color, sh.firing);
-      if (sh.kind === 'boat' && z > 2.5) this.text(ctx, U.num(sh.troops), x, y - size * 1.3, 10, '#fff', 'rgba(0,0,0,.6)', 600);
+      const size = (sh.kind === 'war' ? 7.5 : 6) * U.clamp(0.75 + z * 0.09, 0.75, 2.4);
+      if (sh === sel && !sh.dead) {
+        ctx.save(); ctx.strokeStyle = 'rgba(255,214,96,.95)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.arc(x, y, size * 2.1, 0, 7); ctx.stroke(); ctx.restore();
+      }
+      Ships.draw(ctx, x, y, size, heading(sh, x, y), sh.kind, art, S.C[sh.owner].color, sh.firing, t);
+      if (sh.kind === 'boat' && z > 2.5) this.pill(ctx, U.num(sh.troops), x, y - size * 1.9, 10);
     }
   },
-  // Buildings: round icons in the owner's colour, sized with zoom; level badge and defence radius when zoomed in.
+  // Buildings: top-down sprites in the owner's colour, sized with zoom; clean markers when far out.
   drawBuildings(ctx) {
     const S = G.S; if (!S.buildings) return;
-    const z = this.view.scale / this.fit, r = U.clamp(3.2 + z * 1.5, 4.5, 13), g = G.g;
+    const z = this.view.scale / this.fit, g = G.g, d = this.dpr, now = S.time, t = performance.now();
+    const art = (G.E.year || 2000) < 1900 ? 'camp' : 'jets';
     if (z > 2.5) {
-      ctx.save(); ctx.setLineDash([4, 4]); ctx.lineWidth = 1.2;
+      ctx.save(); ctx.setLineDash([3, 5]); ctx.lineWidth = 1;
       for (const b of S.buildings) {
         if (b.type !== 'defense') continue;
         const [x, y] = this.cellScreen(b.cell); const rr = CONFIG.buildings.defense.radius * g.cs * this.view.scale;
         if (x < -rr || y < -rr || x > this.w + rr || y > this.h + rr) continue;
-        ctx.strokeStyle = S.C[b.owner].color; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.stroke();
+        ctx.strokeStyle = S.C[b.owner].color; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.stroke();
       }
       ctx.restore();
     }
-    const now = S.time;
+    const far = z < 1.6, size = U.clamp(4 + z * 3.4, 12, 60);
     for (const b of S.buildings) {
       const [x, y] = this.cellScreen(b.cell);
-      if (x < -20 || y < -20 || x > this.w + 20 || y > this.h + 20) continue;
-      Draw.building(ctx, x, y, r * (b.capital ? 1.15 : 1), b.type, S.C[b.owner].color, z > 2.2 ? b.level : 1, b.capital, b.off > now, b.blockaded);
-      if (b.hp < CONFIG.buildings.hp && z > 2) { ctx.fillStyle = '#cf4538'; ctx.fillRect(x - r, y + r + 2, 2 * r * Math.max(0, b.hp) / CONFIG.buildings.hp, 2.5); }
-    }
-    if (typeof UI !== 'undefined' && UI.placing && UI.placing !== 'warship') {
-      // placement hint: highlight your own spots that are free
+      if (x < -size || y < -size || x > this.w + size || y > this.h + size) continue;
+      const color = S.C[b.owner].color;
+      if (far) { if (b.type === 'city' || b.capital) Sprites.marker(ctx, x, y, b.capital ? 2.6 : 1.8, color, b.capital); continue; }
+      const sz = size * (b.type === 'city' ? 1 + 0.08 * (b.level - 1) : 0.92) * (b.capital ? 1.15 : 1);
+      const sp = Sprites.building(b, color, sz, d, art), W = sp.width / d;
+      ctx.drawImage(sp, x - W / 2, y - W / 2, W, W);
+      if (b.type === 'factory' && z > 2.4 && !this.still) Sprites.smoke(ctx, x, y, Math.max(8, Math.round(sz / 2 / 2) * 2) , b.level, t, b.id);
+      if (z > 2.2 && b.level > 1) this.pill(ctx, b.level, x + sz * 0.45, y + sz * 0.42, 9);
+      if (b.hp < CONFIG.buildings.hp && z > 2) {
+        const w = sz * 0.8, f = Math.max(0, b.hp) / CONFIG.buildings.hp;
+        ctx.fillStyle = 'rgba(20,20,20,.45)'; ctx.fillRect(x - w / 2, y + sz * 0.6, w, 3);
+        ctx.fillStyle = f > 0.5 ? '#e0a100' : '#cf4538'; ctx.fillRect(x - w / 2, y + sz * 0.6, w * f, 3);
+      }
+      if (b.off > now) { ctx.save(); ctx.globalAlpha = 0.65; ctx.fillStyle = '#39ff88'; for (let s = 0; s < 4; s++) ctx.fillRect(x - sz / 2 + Math.random() * sz, y - sz / 2 + Math.random() * sz, sz * 0.35, 2); ctx.restore(); }
+      if (b.blockaded) { ctx.save(); ctx.strokeStyle = '#cf4538'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(x, y, sz * 0.62, 0, 7); ctx.stroke(); ctx.restore(); }
     }
   },
   // Under the units: softened (bombed) zones and the cyber glitch over a hacked country.
@@ -523,21 +700,70 @@ const MapView = {
     }
     this.dirty = true;
   },
+  // Country names: uppercase, letter-spaced, sized by the country's extent, fading in and out with zoom.
+  // Bigger labels win: a label that would overlap one already placed fades out instead of piling up.
   drawLabels(ctx) {
     const S = G.S, T = this.T, g = G.g, px = g.cs * this.view.scale;
+    const list = [];
     for (const c of S.C) {
       if (!c || !c.alive || !c.tiles) continue;
-      const [x, y] = this.cellScreen(c.label.c);
-      const ext = c.label.size * px;
-      const fs = U.clamp(ext * 0.16, 0, 26);
-      const [cx, cy] = this.cellScreen(c.capital);
-      if (fs >= 6 || c.i === S.player) this.star(ctx, cx, cy, c.i === S.player ? 6 : 4, c.i === S.player ? '#ffcd3c' : '#fff', T.outline);
-      const k = S.ctrl && S.ctrl[c.i];
-      if (k && k.v > 0.001) this.ctrlRing(ctx, x, y - (fs >= 9 ? fs * 0.95 + 14 : 0), k.v, k.live);
-      if (fs < 9 || x < -100 || x > this.w + 100 || y < -40 || y > this.h + 40) continue;
-      this.text(ctx, c.name, x, y - fs * 0.15, fs, T.label, T.halo, c.i === S.player ? 700 : 600);
-      this.text(ctx, U.num(c.troops), x, y + fs * 0.85, Math.max(9, fs * 0.62), T.label, T.halo, 500);
+      const fs = U.clamp(c.label.size * px * 0.105, 0, 30);
+      list.push([c, fs]);
     }
+    list.sort((a, b) => (b[0].i === S.player) - (a[0].i === S.player) || b[1] - a[1]);
+    const placed = [];
+    for (const [c, fs] of list) {
+      const [x, y0] = this.cellScreen(c.label.c), [cx, cy] = this.cellScreen(c.capital);
+      const k = S.ctrl && S.ctrl[c.i];
+      // capital marker
+      if (fs >= 5 || c.i === S.player) this.star(ctx, cx, cy, c.i === S.player ? 5.5 : 3.6, c.i === S.player ? '#ffcd3c' : '#fff', 'rgba(30,30,30,.75)');
+      const alpha = U.clamp((fs - 7) / 4, 0, 1);
+      if (alpha <= 0 || x < -200 || x > this.w + 200 || y0 < -60 || y0 > this.h + 60) { if (k && k.v > 0.001) this.ctrlRing(ctx, x, y0, k.v, k.live); continue; }
+      const font = `${c.i === S.player ? 700 : 600} ${fs.toFixed(1)}px ${T.labelFont}, Inter, system-ui, sans-serif`;
+      const name = c.name.toUpperCase(), sp = fs * 0.16;
+      ctx.font = font;
+      const tw = this.spacedWidth(ctx, name, sp), th = fs * 1.85;
+      let y = y0;
+      // slide the label off its own capital
+      if (Math.abs(cx - x) < tw / 2 + 6 && Math.abs(cy - y) < fs * 0.9) y = cy + (cy <= y ? fs * 1.15 : -fs * 1.15);
+      const r = [x - tw / 2 - 3, y - fs * 0.7, x + tw / 2 + 3, y - fs * 0.7 + th];
+      const hit = placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]);
+      if (hit && c.i !== S.player) { if (k && k.v > 0.001) this.ctrlRing(ctx, x, y, k.v, k.live); continue; }
+      placed.push(r);
+      ctx.save(); ctx.globalAlpha = alpha;
+      this.spaced(ctx, name, x, y, sp, T.label, T.halo, fs);
+      const ts = Math.max(9, fs * 0.55);
+      ctx.font = `500 ${ts.toFixed(1)}px Inter, system-ui, sans-serif`;
+      this.spaced(ctx, U.num(c.troops), x, y + fs * 0.95, ts * 0.06, T.label, T.halo, ts, 0.75);
+      ctx.restore();
+      if (k && k.v > 0.001) this.ctrlRing(ctx, x, y - fs * 1.05 - 10, k.v, k.live);
+    }
+  },
+  spacedWidth(ctx, s, sp) {
+    const key = ctx.font + '|' + s + '|' + sp.toFixed(1); this._mw = this._mw || new Map();
+    let w = this._mw.get(key); if (w != null) return w;
+    w = 0; for (const ch of s) w += ctx.measureText(ch).width + sp; w -= sp;
+    if (this._mw.size > 4000) this._mw.clear(); this._mw.set(key, w); return w;
+  },
+  // Letter-spaced text with a soft halo (drawn per letter, since canvas letterSpacing is not everywhere).
+  spaced(ctx, s, x, y, sp, fill, halo, fs, inkAlpha) {
+    const w = this.spacedWidth(ctx, s, sp);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(2, fs * 0.24); ctx.strokeStyle = halo;
+    let cx = x - w / 2; const xs = [];
+    for (const ch of s) { xs.push(cx); cx += ctx.measureText(ch).width + sp; }
+    let k = 0; for (const ch of s) ctx.strokeText(ch, xs[k++], y);
+    ctx.fillStyle = fill; if (inkAlpha) ctx.globalAlpha *= inkAlpha;
+    k = 0; for (const ch of s) ctx.fillText(ch, xs[k++], y);
+    if (inkAlpha) ctx.globalAlpha /= inkAlpha;
+  },
+  // Small dark pill with a number (troops on a boat, building level).
+  pill(ctx, s, x, y, size) {
+    s = String(s); ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
+    const w = ctx.measureText(s).width + size * 0.9, h = size * 1.45;
+    ctx.fillStyle = 'rgba(22,26,32,.82)'; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2); else ctx.rect(x - w / 2, y - h / 2, w, h);
+    ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y + 0.5);
   },
   // Control % ring above an enemy: gold arc, full and pulsing at 100% (Annex ready); grey while it fades after peace.
   ctrlRing(ctx, x, y, v, live) {
@@ -555,7 +781,7 @@ const MapView = {
     ctx.restore();
   },
   text(ctx, s, x, y, size, fill, halo, weight) {
-    ctx.font = `${weight || 600} ${size}px Fredoka, system-ui, sans-serif`;
+    ctx.font = `${weight || 600} ${size}px Inter, system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(2.5, size * 0.22); ctx.strokeStyle = halo; ctx.strokeText(s, x, y);
     ctx.fillStyle = fill; ctx.fillText(s, x, y);
@@ -564,55 +790,6 @@ const MapView = {
     ctx.beginPath();
     for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
     ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = stroke; ctx.stroke();
-  },
-};
-
-// Cartoon ship sprites per era. dir = 1 faces right, -1 left.
-const Ships = {
-  draw(ctx, x, y, s, dir, kind, art, color, firing) {
-    ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1);
-    ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(1, s * 0.13); ctx.strokeStyle = 'rgba(20,25,30,.85)';
-    // wake
-    ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.ellipse(-s * 1.1, s * 0.35, s * 0.9, s * 0.18, 0, 0, 7); ctx.fill();
-    const hullCol = color; // every vessel shows its owner's colour
-    const hull = (len, h, bow) => { ctx.beginPath(); ctx.moveTo(-len, -h * 0.2); ctx.lineTo(len * bow, -h * 0.2); ctx.lineTo(len * 0.7, h * 0.6); ctx.lineTo(-len * 0.85, h * 0.6); ctx.closePath(); ctx.fillStyle = hullCol; ctx.fill(); ctx.stroke(); };
-    if (art === 'galley') {
-      hull(s * 1.2, s, 1.25);
-      ctx.beginPath(); for (let k = -2; k <= 2; k++) { ctx.moveTo(k * s * 0.35, s * 0.4); ctx.lineTo(k * s * 0.35 - s * 0.2, s * 0.95); } ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -s * 0.2); ctx.lineTo(0, -s * 1.3); ctx.stroke();
-      ctx.fillStyle = kind === 'trade' ? '#e9d9b0' : '#f6efe0'; ctx.fillRect(-s * 0.45, -s * 1.2, s * 0.9, s * 0.75); ctx.strokeRect(-s * 0.45, -s * 1.2, s * 0.9, s * 0.75);
-      if (kind !== 'trade') { ctx.fillStyle = color; ctx.fillRect(-s * 0.45, -s * 0.95, s * 0.9, s * 0.2); }
-    } else if (art === 'sail') {
-      hull(s * 1.2, s, 1.15);
-      const masts = kind === 'war' ? [-0.5, 0.1, 0.7] : kind === 'boat' ? [0] : [-0.3, 0.4];
-      for (const m of masts) {
-        ctx.beginPath(); ctx.moveTo(m * s, -s * 0.2); ctx.lineTo(m * s, -s * 1.45); ctx.stroke();
-        ctx.fillStyle = '#fbf7ec'; ctx.beginPath(); ctx.moveTo(m * s - s * 0.32, -s * 1.3); ctx.quadraticCurveTo(m * s + s * 0.1, -s * 0.85, m * s - s * 0.32, -s * 0.4); ctx.lineTo(m * s + s * 0.3, -s * 0.45); ctx.quadraticCurveTo(m * s + s * 0.55, -s * 0.9, m * s + s * 0.3, -s * 1.3); ctx.closePath(); ctx.fill(); ctx.stroke();
-      }
-      if (kind === 'war') { ctx.fillStyle = color; ctx.fillRect(s * 0.62, -s * 1.75, s * 0.4, s * 0.25); }
-    } else if (art === 'steam') {
-      hull(s * 1.35, s * 0.9, 1.2);
-      ctx.fillStyle = kind === 'trade' ? '#d9cdb4' : '#cfd5da';
-      ctx.fillRect(-s * 0.5, -s * 0.75, s * 0.9, s * 0.55); ctx.strokeRect(-s * 0.5, -s * 0.75, s * 0.9, s * 0.55);
-      ctx.fillStyle = kind === 'war' ? color : '#3b3f45';
-      ctx.fillRect(-s * 0.2, -s * 1.2, s * 0.28, s * 0.45); ctx.strokeRect(-s * 0.2, -s * 1.2, s * 0.28, s * 0.45);
-      if (kind === 'war') { ctx.beginPath(); ctx.moveTo(s * 0.5, -s * 0.45); ctx.lineTo(s * 1.15, -s * 0.6); ctx.stroke(); }
-      ctx.fillStyle = 'rgba(80,80,80,.35)'; ctx.beginPath(); ctx.arc(-s * 0.35, -s * 1.45, s * 0.22, 0, 7); ctx.fill();
-    } else {
-      ctx.beginPath(); ctx.moveTo(-s * 1.35, -s * 0.15); ctx.lineTo(s * 1.5, -s * 0.15); ctx.lineTo(s * 0.9, s * 0.55); ctx.lineTo(-s * 1.2, s * 0.55); ctx.closePath();
-      ctx.fillStyle = hullCol; ctx.fill(); ctx.stroke();
-      if (kind === 'trade') {
-        const cols = ['#d9574a', '#3f7cc2', '#e0a63a', '#4b9b62'];
-        for (let k = 0; k < 4; k++) { ctx.fillStyle = cols[k]; ctx.fillRect(-s * 0.95 + k * s * 0.45, -s * 0.6, s * 0.4, s * 0.45); }
-      } else {
-        ctx.fillStyle = '#c6ccd2';
-        ctx.beginPath(); ctx.moveTo(-s * 0.6, -s * 0.15); ctx.lineTo(-s * 0.4, -s * 0.85); ctx.lineTo(s * 0.3, -s * 0.85); ctx.lineTo(s * 0.55, -s * 0.15); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(-s * 0.05, -s * 0.85); ctx.lineTo(-s * 0.05, -s * 1.35); ctx.stroke();
-        ctx.fillStyle = color; ctx.fillRect(-s * 1.2, -s * 0.05, s * 2.3, s * 0.22);
-      }
-    }
-    if (firing) { ctx.fillStyle = '#ffcf4a'; ctx.beginPath(); ctx.arc(s * 1.5, -s * 0.4, s * 0.35, 0, 7); ctx.fill(); }
-    ctx.restore();
   },
 };
 
@@ -628,28 +805,6 @@ const Draw = {
     else if (art === 'arrow') { ctx.moveTo(-s, 0); ctx.lineTo(s, 0); ctx.moveTo(s * 0.5, -s * 0.35); ctx.lineTo(s, 0); ctx.lineTo(s * 0.5, s * 0.35); ctx.strokeStyle = '#3b2f22'; ctx.lineWidth = Math.max(1.2, s * 0.2); ctx.stroke(); }
     else if (art === 'missile') { ctx.fillStyle = '#ff9a3c'; ctx.moveTo(-s * 1.5, 0); ctx.lineTo(-s * 0.7, -s * 0.2); ctx.lineTo(-s * 0.7, s * 0.2); ctx.fill(); ctx.beginPath(); ctx.fillStyle = '#d9dde2'; ctx.moveTo(s, 0); ctx.lineTo(s * 0.5, -s * 0.2); ctx.lineTo(-s * 0.7, -s * 0.2); ctx.lineTo(-s * 0.7, s * 0.2); ctx.lineTo(s * 0.5, s * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke(); }
     else { ctx.rotate(-ang); ctx.moveTo(-s, -s); ctx.lineTo(s, s); ctx.moveTo(s, -s); ctx.lineTo(-s, s); ctx.stroke(); ctx.fillStyle = color; for (const [a, b] of [[-s, -s], [s, s], [s, -s], [-s, s]]) { ctx.beginPath(); ctx.arc(a, b, s * 0.4, 0, 7); ctx.fill(); ctx.stroke(); } }
-    ctx.restore();
-  },
-  building(ctx, x, y, r, type, color, level, capital, off, blockaded) {
-    ctx.save();
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill();
-    ctx.lineWidth = Math.max(1.5, r * 0.22); ctx.strokeStyle = '#fff'; ctx.stroke();
-    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(20,20,20,.65)'; ctx.beginPath(); ctx.arc(x, y, r + ctx.lineWidth, 0, 7); ctx.stroke();
-    const k = r * 0.55; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff'; ctx.lineWidth = Math.max(1.1, r * 0.17); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.beginPath();
-    if (type === 'city') { ctx.rect(x - k, y - k * 0.1, k * 0.6, k); ctx.rect(x - k * 0.3, y - k * 0.9, k * 0.6, k * 1.8); ctx.rect(x + k * 0.4, y - k * 0.4, k * 0.6, k * 1.3); }
-    else if (type === 'factory') { ctx.moveTo(x - k, y + k * 0.8); ctx.lineTo(x - k, y - k * 0.1); ctx.lineTo(x - k * 0.3, y + k * 0.3); ctx.lineTo(x - k * 0.3, y - k * 0.1); ctx.lineTo(x + k * 0.4, y + k * 0.3); ctx.lineTo(x + k * 0.4, y - k * 0.9); ctx.lineTo(x + k, y - k * 0.9); ctx.lineTo(x + k, y + k * 0.8); ctx.closePath(); }
-    else if (type === 'port') { ctx.arc(x, y - k * 0.65, k * 0.25, 0, 7); ctx.moveTo(x, y - k * 0.4); ctx.lineTo(x, y + k * 0.9); ctx.moveTo(x - k * 0.5, y - k * 0.1); ctx.lineTo(x + k * 0.5, y - k * 0.1); ctx.moveTo(x - k * 0.85, y + k * 0.25); ctx.quadraticCurveTo(x - k * 0.6, y + k * 0.95, x, y + k * 0.9); ctx.quadraticCurveTo(x + k * 0.6, y + k * 0.95, x + k * 0.85, y + k * 0.25); }
-    else if (type === 'airbase') { ctx.moveTo(x, y - k); ctx.lineTo(x, y + k); ctx.moveTo(x - k, y + k * 0.1); ctx.lineTo(x, y - k * 0.25); ctx.lineTo(x + k, y + k * 0.1); ctx.moveTo(x - k * 0.45, y + k * 0.9); ctx.lineTo(x, y + k * 0.65); ctx.lineTo(x + k * 0.45, y + k * 0.9); }
-    else if (type === 'defense') { ctx.moveTo(x, y - k); ctx.lineTo(x + k * 0.85, y - k * 0.6); ctx.lineTo(x + k * 0.75, y + k * 0.3); ctx.quadraticCurveTo(x + k * 0.4, y + k * 0.85, x, y + k); ctx.quadraticCurveTo(x - k * 0.4, y + k * 0.85, x - k * 0.75, y + k * 0.3); ctx.lineTo(x - k * 0.85, y - k * 0.6); ctx.closePath(); }
-    (type === 'city' || type === 'factory') ? ctx.fill() : ctx.stroke();
-    if (capital) { MapView.star(ctx, x + r * 0.85, y - r * 0.85, Math.max(3.5, r * 0.5), '#ffcd3c', '#5a4300'); }
-    if (level > 1) {
-      ctx.beginPath(); ctx.arc(x + r * 0.85, y + r * 0.85, Math.max(5, r * 0.45), 0, 7); ctx.fillStyle = '#22262b'; ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.max(7, r * 0.6)}px Fredoka, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(level, x + r * 0.85, y + r * 0.88);
-    }
-    if (off) { ctx.globalAlpha = 0.65; ctx.fillStyle = '#39ff88'; for (let s = 0; s < 4; s++) ctx.fillRect(x - r + Math.random() * 2 * r, y - r + Math.random() * 2 * r, r * 0.7, 2); }
-    if (blockaded) { ctx.globalAlpha = 1; ctx.strokeStyle = '#cf4538'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, r + 4, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x - r - 3, y - r - 3); ctx.lineTo(x + r + 3, y + r + 3); ctx.stroke(); }
     ctx.restore();
   },
   flag(ctx, x, y, s, color, width, t) {
@@ -693,14 +848,3 @@ const Draw = {
   },
 };
 
-// Little trains: an engine and two wagons in the owner's colour, pointing along the track.
-const Trains = {
-  draw(ctx, x, y, ang, s, color) {
-    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
-    ctx.lineWidth = Math.max(0.8, s * 0.18); ctx.strokeStyle = 'rgba(25,20,15,.9)'; ctx.lineJoin = 'round';
-    for (let k = 2; k >= 1; k--) { ctx.fillStyle = k === 2 ? '#e9dcc0' : color; ctx.beginPath(); ctx.rect(-s * (1.2 + k * 1.25), -s * 0.45, s * 1.1, s * 0.9); ctx.fill(); ctx.stroke(); }
-    ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(-s * 1.1, -s * 0.55); ctx.lineTo(s * 0.6, -s * 0.55); ctx.lineTo(s * 1.05, 0); ctx.lineTo(s * 0.6, s * 0.55); ctx.lineTo(-s * 1.1, s * 0.55); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#2b2722'; ctx.fillRect(-s * 0.2, -s * 0.25, s * 0.35, s * 0.5);
-    ctx.restore();
-  },
-};

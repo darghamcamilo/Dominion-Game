@@ -1,6 +1,8 @@
 // Every balance number in one place. Times are in game seconds (1x speed = real seconds).
 const CONFIG = {
   grid: { cols: 1100 },              // map tiles across the world; rows follow the projection
+  // Map look: terrain texture width in pixels, owner colour strength over the terrain, moving water, hi-res territory.
+  map: { terrainWidth: 2400, ownerAlpha: 0.46, water: true, up: 3, nearZoom: 2.2, vectorBorders: 7 },
   tickMs: 100,                       // one simulation tick = 0.1 game seconds
   maxTicksPerFrame: 8,
   speeds: [1, 2, 4, 8],
