@@ -12,7 +12,8 @@
   const mine = (ids) => ids.includes(P());
   const worldRel = (id, d, except = [], cap = 100) => { for (const o of G.alive()) if (o.id !== id && !except.includes(o.id)) G.setRel(id, o.id, Math.min(cap, G.rel(id, o.id) + d)); };
   const st = () => G.S.intr = G.S.intr || { spyCd: {}, ops: [], wonders: {}, wprog: {}, space: { first: {}, done: {}, prog: {} }, arms: [], nprog: {}, treaty: {}, world: [], nextElection: null };
-  const name = (id) => G.c(id).name;
+  const name = (id) => (G.c(id) ? G.c(id).name : 'another country');
+  const rname = (rid) => (G.R[rid] ? G.R[rid].name : 'a province');
   const log = (t, ids, good) => G.log(t, mine(ids) ? (good ? 'good' : 'bad') : 'world', ids);
 
   // ================================================================== SPIES
@@ -124,7 +125,7 @@
       { label: 'Raise prices with them', hint: 'Taxes +15% for a year. Oil importers resent you (−6 relations).', apply: (c) => { addMod(c, { name: 'Oil windfall', days: 365, income: 0.15 }); const r = oilRank(); for (const o of G.alive()) if (o.id !== c.id && (o.res && o.res.oil || 0) <= r.lo) G.addRel(c.id, o.id, -6); return 'The money pours in.'; } },
       { label: 'Keep your prices fair', hint: 'Taxes +6% for a year and importers thank you (+6 relations).', apply: (c) => { addMod(c, { name: 'Oil windfall', days: 365, income: 0.06 }); const r = oilRank(); for (const o of G.alive()) if (o.id !== c.id && (o.res && o.res.oil || 0) <= r.lo) G.addRel(c.id, o.id, 6); rep(c.id, 3); return 'The world remembers who kept the lights on.'; } },
     ] };
-  E.w_rush = { title: 'A rich find', chance: () => 0, fire: () => null, ai: () => 0, text: (c, d) => `${d.what} has been found in ${G.R[d.rid] ? G.R[d.rid].name : 'your land'}. Prospectors are pouring in.`,
+  E.w_rush = { title: 'A rich find', chance: () => 0, fire: () => null, ai: () => 0, text: (c, d) => `${d.what} has been found in ${rname(d.rid)}. Prospectors are pouring in.`,
     choices: [
       { label: 'Welcome the prospectors', hint: 'The region grows 25% richer. −3 stability from the chaos.', apply: (c, d) => { if (G.S.regions[d.rid]) G.S.regions[d.rid].gdp *= 1.25; c.stability = Math.max(0, c.stability - 3); G.refreshStats(c); return 'Boom towns spring up overnight.'; } },
       { label: 'Claim it for the state', hint: (c) => `${U.money(months(c, 2))} straight into the treasury, the region grows 10%.`, apply: (c, d) => { if (G.S.regions[d.rid]) G.S.regions[d.rid].gdp *= 1.1; c.treasury += months(c, 2); G.refreshStats(c); return 'The state mint runs day and night.'; } },
@@ -318,10 +319,10 @@
 
   // ================================================================== INDEPENDENCE MOVEMENTS
   E.w_indep = { title: 'Independence movement', chance: () => 0, fire: () => null, ai: () => 0,
-    text: (c, d) => `The people of ${G.R[d.rid].name} are marching for independence. They want to be ${G.c(d.core).name} again.`,
+    text: (c, d) => `The people of ${rname(d.rid)} are marching for independence. They want to be ${name(d.core)} again.`,
     choices: [
-      { label: 'Grant independence', hint: (c, d) => `${G.R[d.rid].name} becomes free. They become friendly and the world respects you.`, ok: (c, d) => G.S.regions[d.rid].owner === c.id && (G.owned[c.id] || []).length > 1, apply: (c, d) => { const r = G.liberate(c.id, d.core, [d.rid]); return r.ok ? `${G.c(d.core).name} is free.` : r.why; } },
-      { label: 'Promise more rights', hint: 'The region calms down (better integration). −2 stability.', apply: (c, d) => { const r = G.S.regions[d.rid]; r.integ = Math.min(1, r.integ + 0.15); c.stability = Math.max(0, c.stability - 2); return 'The marches end, for now.'; } },
+      { label: 'Grant independence', hint: (c, d) => `${rname(d.rid)} becomes free. They become friendly and the world respects you.`, ok: (c, d) => !!G.S.regions[d.rid] && !!G.c(d.core) && G.S.regions[d.rid].owner === c.id && (G.owned[c.id] || []).length > 1, apply: (c, d) => { const r = G.liberate(c.id, d.core, [d.rid]); return r.ok ? `${name(d.core)} is free.` : r.why; } },
+      { label: 'Promise more rights', hint: 'The region calms down (better integration). −2 stability.', apply: (c, d) => { const r = G.S.regions[d.rid]; if (r) r.integ = Math.min(1, r.integ + 0.15); c.stability = Math.max(0, c.stability - 2); return 'The marches end, for now.'; } },
       { label: 'Crush the movement', hint: 'Lose 3% of your army and reputation. It may rise again.', apply: (c, d) => { c.troops *= 0.97; rep(c.id, -5); worldRel(c.id, -2); c.infamy = (c.infamy || 0) + 3; return 'Soldiers clear the streets.'; } },
     ] };
 
