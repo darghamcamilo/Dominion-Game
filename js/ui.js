@@ -24,6 +24,7 @@ const UI = {
       if (held) { const h = held; held = null; if (el === h || (el && h.contains(el))) { e.preventDefault(); return; } }
       if (!el || el.disabled) return;
       e.preventDefault();
+      if (el.closest('#radial') && performance.now() - this.radialAt < 350) return; // a stray click from the gesture that opened it
       Sound.play('click');
       this.act(el.dataset.act, el.dataset.arg);
     });
@@ -131,22 +132,38 @@ const UI = {
     const place = (el, cell, dx, dy) => { const [x, y] = MapView.cellScreen(cell); el.style.transform = `translate(${Math.round(x + dx)}px, ${Math.round(y + dy)}px)`; };
     for (const el of U.byId('bubbles').children) { const c = S.C[+el.dataset.from]; if (c) place(el, c.label.c, -el.offsetWidth / 2, -80); }
     if (this.tagFor && this.tagCell >= 0) place(U.byId('tag'), this.tagCell, 14, 10);
-    if (this.menuFor && this.menuCell >= 0) place(U.byId('radial'), this.menuCell, 0, 0);
+    if (this.menu && this.menuCell >= 0) place(U.byId('radial'), this.menuCell, 0, 0);
   },
 
-  // ---------------------------------------------------------------- tap, double tap
-  tap(cell, x, y) {
+  // ---------------------------------------------------------------- tap / menu gestures (hit = MapView.hitTest result)
+  tapHit(hit, x, y) {
     this.closeRadial(); this.closePop();
-    if (cell < 0) { this.hideTag(); return; }
+    if (hit.kind === 'water' || hit.cell < 0) { this.hideTag(); return; }
+    this.tap(hit.cell, x, y);
+  },
+  menuHit(hit, x, y) {
+    if (hit.cell < 0) return;
+    this.hideTag();
+    const S = this.S, o = hit.kind === 'water' ? -1 : S.owner[hit.cell];
+    if (hit.kind === 'water') this.openRadial({ type: 'water', cell: hit.cell });
+    else if (o === S.player) this.openRadial({ type: 'own', cell: hit.cell });
+    else if (o === 0) this.openRadial({ type: 'empty', cell: hit.cell });
+    else this.openRadial({ type: 'country', o, cell: hit.cell });
+  },
+  tap(cell, x, y) {
     const S = this.S, o = S.owner[cell];
     if (o === 0) { this.hideTag(); this.attack(cell, x, y); return; }
     this.showTag(o, cell);
     if (o !== S.player && G.rel(S.player, o).war) this.attack(cell, x, y);
   },
-  doubleTap(cell, x, y) {
-    if (cell < 0) return;
-    const o = this.S.owner[cell];
-    if (o > 0 && o !== this.S.player) { this.hideTag(); this.openRadial(o, cell); }
+  doubleTap(cell, x, y) { this.menuHit(MapView.hitTest(...MapView.cellScreen(cell)), x, y); },
+  // Tap feedback: a ripple where the game registered the gesture (double ring for double tap).
+  ripple(x, y, kind) {
+    const box = U.byId('pings'); if (!box) return;
+    const el = document.createElement('div');
+    el.className = 'ripple ' + kind; el.style.left = x + 'px'; el.style.top = y + 'px';
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 700);
   },
   closeAll() { this.closeRadial(); this.closePop(); this.hideTag(); },
   attack(cell, x, y) {
@@ -180,9 +197,13 @@ const UI = {
   },
 
   // ---------------------------------------------------------------- round double-tap menu
-  radialButtons(o) {
-    const S = this.S, r = G.rel(S.player, o), out = [];
-    const b = (act, icon, tip, cls) => out.push({ act, icon, tip, cls });
+  radialButtons(t) {
+    const S = this.S, out = [];
+    const b = (act, icon, tip, cls, arg) => out.push({ act, icon, tip, cls, arg });
+    if (t.type === 'water') { b('r-shiphere', 'ship', 'Warship here', 'gold'); return out; }
+    if (t.type === 'empty') { b('r-claim', G.E.unitArt, 'Claim', 'good'); return out; }
+    if (t.type === 'own') { b('r-auto', 'bolt', 'Auto attack', this.P.autoAttack ? 'good active' : 'good'); b('r-tech', 'flask', 'Tech', 'gold'); return out; }
+    const o = t.o, r = G.rel(S.player, o);
     if (r.war) {
       b('r-attack', 'swords', 'Attack', 'bad');
       S.takeover === o ? b('r-untake', 'crown', 'Stop take over', 'bad active') : b('r-take', 'crown', 'Take over', 'bad');
@@ -203,22 +224,23 @@ const UI = {
     b('r-gift', 'gift', 'Gift gold', 'gold');
     return out;
   },
-  openRadial(o, cell) {
-    this.menuFor = o; this.menuCell = cell;
+  openRadial(t) {
+    this.menu = t; this.menuFor = t.type === 'country' ? t.o : 0; this.menuCell = t.cell; this.radialAt = performance.now();
     this.renderRadial();
     U.byId('radial').classList.remove('hidden');
     this.follow();
   },
   renderRadial() {
-    const o = this.menuFor, c = this.S.C[o];
-    if (!c || !c.alive) { this.closeRadial(); return; }
-    const btns = this.radialButtons(o), n = btns.length, R = n <= 3 ? 58 : 66;
-    U.byId('radial').innerHTML = `<span class="center" style="background:${c.color}"></span>` + btns.map((b, k) => {
+    const t = this.menu; if (!t) return;
+    if (t.type === 'country' && !(this.S.C[t.o] && this.S.C[t.o].alive)) { this.closeRadial(); return; }
+    const btns = this.radialButtons(t), n = btns.length, R = n <= 1 ? 54 : n <= 3 ? 58 : 66, arg = t.type === 'country' ? t.o : t.cell;
+    const center = t.type === 'country' ? `style="background:${this.S.C[t.o].color}"` : '';
+    U.byId('radial').innerHTML = `<button class="center" ${center} data-act="r-close" data-tip="Close">${Icons.svg('close', 14)}</button>` + btns.map((b, k) => {
       const a = -Math.PI / 2 + (k * 2 * Math.PI) / n;
-      return `<button class="rb ${b.cls}" style="left:${Math.round(Math.cos(a) * R)}px;top:${Math.round(Math.sin(a) * R)}px" data-act="${b.act}" data-arg="${o}" data-tip="${b.tip}">${Icons.svg(b.icon, 26)}</button>`;
+      return `<button class="rb ${b.cls}" style="left:${Math.round(Math.cos(a) * R)}px;top:${Math.round(Math.sin(a) * R)}px" data-act="${b.act}" data-arg="${b.arg != null ? b.arg : arg}" data-tip="${b.tip}">${Icons.svg(b.icon, 26)}</button>`;
     }).join('');
   },
-  closeRadial() { this.menuFor = 0; this.confirmFor = 0; U.byId('radial').classList.add('hidden'); },
+  closeRadial() { this.menu = null; this.menuFor = 0; this.confirmFor = 0; U.byId('radial').classList.add('hidden'); },
   canAsk(o, kind) {
     const k = o + ':' + kind, t = this.askCd[k] || 0;
     if (this.S.time < t) return false;
@@ -264,6 +286,11 @@ const UI = {
     });
     this.on('r-take', (o) => { o = +o; const r = G.takeOver(P(), o); if (!r.ok) this.pingAt(o, r.code === 'troops' ? G.E.unitArt : 'close'); done(); });
     this.on('r-untake', () => { this.S.takeover = 0; done(); });
+    this.on('r-close', () => this.closeRadial());
+    this.on('r-claim', (cell) => { const [x, y] = MapView.cellScreen(+cell); this.closeRadial(); this.attack(+cell, x, y); });
+    this.on('r-auto', () => { this.P.autoAttack = !this.P.autoAttack; done(); });
+    this.on('r-tech', () => { this.closeRadial(); this.openPop('tech'); });
+    this.on('r-shiphere', () => { const r = G.buildWarship(P()); if (!r.ok) this.ping(...MapView.cellScreen(this.menuCell), 'coin'); done(); });
     this.on('r-peace', (o) => {
       o = +o; const r = G.rel(P(), o);
       if (this.S.time >= r.peaceAsk) { r.peaceAsk = this.S.time + CONFIG.diplomacy.peaceAskCooldown; if (AI.decide(o, P(), 'peace')) G.makePeace(P(), o); else no(o); } else no(o);

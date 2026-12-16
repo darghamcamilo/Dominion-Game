@@ -15,11 +15,11 @@ const Main = {
   boot() {
     MapView.init(U.byId('map'));
     UI.init();
-    MapView.onTap = (cell, x, y) => {
-      if (this.mode === 'game') UI.tap(cell, x, y);
-      else if (this.mode === 'setup' && cell >= 0) { const k = G.g.cc[cell]; if (k >= 0 && G.cat[k].cells) this.pick(k, false); }
+    // tap acts; double tap, long press and right click all open the same round menu
+    MapView.onGesture = (kind, hit, x, y) => {
+      if (this.mode === 'game') { if (kind === 'tap') UI.tapHit(hit, x, y); else UI.menuHit(hit, x, y); return; }
+      if (this.mode === 'setup' && kind === 'tap' && hit.kind !== 'water' && hit.cell >= 0) { const k = G.g.cc[hit.cell]; if (k >= 0 && G.cat[k].cells) this.pick(k, false); }
     };
-    MapView.onDoubleTap = (cell, x, y) => { if (this.mode === 'game') UI.doubleTap(cell, x, y); };
     MapView.onPan = () => { if (this.mode === 'game') UI.closeAll(); };
     UI.on('newGame', () => this.newGameScreen());
     UI.on('menu', () => this.mainMenu());

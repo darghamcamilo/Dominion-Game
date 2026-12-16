@@ -2,7 +2,7 @@
 const MapView = {
   canvas: null, ctx: null, dpr: 1, w: 0, h: 0, fit: 1,
   view: { scale: 1, ox: 0, oy: 0 }, goal: null, dirty: true,
-  onTap: null, onDoubleTap: null, onPan: null,
+  onGesture: null, onPan: null,
   THEMES: {
     parchment: { bg: '#2a2219', oceanA: '#c4d6c8', oceanB: '#9ebfb2', wave: 'rgba(70,100,90,.16)', rim: '#4b3c2b', outline: '#4a3a29',
       shadow: 'rgba(58,40,20,.35)', label: '#2f2418', halo: 'rgba(250,242,222,.92)', grat: 'rgba(80,90,70,.16)', land: '#eee3c8', dot: 'rgba(120,100,70,.28)' },
@@ -151,40 +151,83 @@ const MapView = {
     return G.nearestCell(c, (n) => g.region[n] >= 0, 1);
   },
 
-  // Mouse and touch: tap acts, double tap (or right click) opens the round menu, drag pans, wheel zooms.
+  // Custom gestures on pointer events (mouse and touch), no reliance on the browser's dblclick:
+  //   tap       = press and release without moving past the pan threshold
+  //   double    = two taps within CONFIG.input.doubleMs and doublePx
+  //   long      = press held CONFIG.input.longMs without moving (backup way to open the menu)
+  //   right     = right mouse button (backup way to open the menu)
+  // Each gesture is hit-tested (country, building, ship or water), shown as a ripple and logged for the D-key debug overlay.
   bindInput() {
-    const c = this.canvas;
-    let drag = null, lastTap = null;
+    const c = this.canvas, I = CONFIG.input, active = new Set();
+    let press = null, last = null;
     const pos = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = pos(e); this.zoomAt(x, y, Math.exp(-e.deltaY * 0.0022), true); }, { passive: false });
     c.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       try { c.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or already released pointer */ }
+      active.add(e.pointerId);
+      if (active.size > 1) { if (press) clearTimeout(press.timer); press = null; return; } // second finger: not a tap
       const [x, y] = pos(e);
-      drag = { x, y, ox: this.view.ox, oy: this.view.oy, moved: false };
+      press = { id: e.pointerId, x, y, ox: this.view.ox, oy: this.view.oy, moved: false, long: false, touch: e.pointerType !== 'mouse' };
+      press.timer = setTimeout(() => { if (press && !press.moved) { press.long = true; this.gesture('long', press.x, press.y); } }, I.longMs);
     });
     c.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const [x, y] = pos(e), dx = x - drag.x, dy = y - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) > 6) { drag.moved = true; if (this.onPan) this.onPan(); }
-      if (drag.moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
-    });
-    c.addEventListener('pointerup', (e) => {
-      if (e.button !== 0 || !drag) return;
-      const [x, y] = pos(e), moved = drag.moved;
-      c.style.cursor = ''; drag = null;
-      if (moved) return;
-      const now = performance.now(), cell = this.cellAtScreen(x, y);
-      if (lastTap && now - lastTap.t < 450 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
-        lastTap = null;
-        if (this.onDoubleTap) this.onDoubleTap(cell, x, y);
-      } else {
-        lastTap = { t: now, x, y };
-        if (this.onTap) this.onTap(cell, x, y);
+      if (!press || press.id !== e.pointerId) return;
+      const [x, y] = pos(e), dx = x - press.x, dy = y - press.y;
+      if (!press.moved && Math.hypot(dx, dy) > (press.touch ? I.touchSlop : I.mouseSlop)) {
+        press.moved = true; clearTimeout(press.timer); last = null;
+        if (this.onPan) this.onPan();
       }
+      if (press.moved) { this.view.ox = press.ox + dx; this.view.oy = press.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
     });
-    c.addEventListener('pointercancel', () => { drag = null; });
-    c.addEventListener('contextmenu', (e) => { e.preventDefault(); const [x, y] = pos(e); if (this.onDoubleTap) this.onDoubleTap(this.cellAtScreen(x, y), x, y); });
+    const up = (e, cancelled) => {
+      active.delete(e.pointerId);
+      if (!press || press.id !== e.pointerId) return;
+      const p = press; press = null; clearTimeout(p.timer); c.style.cursor = '';
+      if (cancelled || p.moved || p.long) return;
+      const now = performance.now();
+      if (last && now - last.t <= I.doubleMs && Math.hypot(p.x - last.x, p.y - last.y) <= I.doublePx) { last = null; this.gesture('double', p.x, p.y); }
+      else { last = { t: now, x: p.x, y: p.y }; this.gesture('tap', p.x, p.y); }
+    };
+    c.addEventListener('pointerup', (e) => up(e, false));
+    c.addEventListener('pointercancel', (e) => up(e, true));
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); const [x, y] = pos(e); this.gesture('right', x, y); });
+    // Touch: stop the browser's compatibility mouse events ("ghost clicks"), which would land on a menu that just opened under the finger.
+    for (const t of ['touchstart', 'touchend']) c.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  },
+  gesture(kind, x, y) {
+    const hit = this.hitTest(x, y);
+    if (typeof UI !== 'undefined') UI.ripple(x, y, kind);
+    if (typeof Debug !== 'undefined') Debug.log(kind, x, y, hit);
+    if (this.onGesture) this.onGesture(kind, hit, x, y);
+  },
+  // What is under a screen point: a ship, a building, land (with owner) or water.
+  hitTest(x, y) {
+    const hit = { x, y, cell: -1, kind: 'none', owner: -1, building: null, ship: null };
+    if (!G.g || !G.S) return hit;
+    const [wx, wy] = this.toWorld(x, y), g = G.g, raw = Grid.cellAt(g, wx, wy);
+    if (raw < 0) return hit;
+    const S = G.S, r2 = 16 * 16;
+    let best = r2;
+    for (const s of S.ships) {
+      if (s.dead) continue;
+      const [gx, gy] = G.shipPos(s), [sx, sy] = this.gridScreen(gx, gy), d = (sx - x) ** 2 + (sy - y) ** 2;
+      if (d < best) { best = d; hit.ship = s; }
+    }
+    best = r2;
+    for (const b of S.buildings || []) {
+      const [bx, by] = this.cellScreen(b.cell), d = (bx - x) ** 2 + (by - y) ** 2;
+      if (d < best) { best = d; hit.building = b; }
+    }
+    if (g.region[raw] >= 0) { hit.cell = raw; hit.kind = 'land'; }
+    else {
+      const near = this.view.scale / this.fit < 3 ? G.nearestCell(raw, (n) => g.region[n] >= 0, 1) : -1;
+      if (near >= 0) { hit.cell = near; hit.kind = 'land'; } else { hit.cell = raw; hit.kind = 'water'; }
+    }
+    if (hit.kind === 'land') hit.owner = S.owner[hit.cell];
+    if (hit.building) { hit.kind = 'building'; hit.cell = hit.building.cell; hit.owner = S.owner[hit.cell]; }
+    if (hit.ship) hit.kind = 'ship';
+    return hit;
   },
 
   // ---------------------------------------------------------------- map animations (events are shown, not written)
