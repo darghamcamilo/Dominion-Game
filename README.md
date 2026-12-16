@@ -21,7 +21,9 @@ Then open http://localhost:8000.
 | Tap enemy land (at war) | Attack there |
 | Double tap anything (or right-click, or long press) | Round icon menu for that country, building or water |
 | Hammer button (bottom) | Build toolbar: City, Factory, Port, Airbase, Defense Post, Warship. Tap an icon, then tap your land (or water for a warship) |
-| Flask button (top) | Tech panel: upgrades and the one-time war tech unlocks |
+| People button (top) | Army panel: troops at home and regrowth, stance (defend, balanced, attack), a home reserve, every front with reinforce and recall |
+| Flask button (top) | Tech tree: five branches, tier 2 needs tier 1, plus the one-time war tech unlocks |
+| `[` and `]` | Fewer or more troops per attack |
 | Disk button (top) | Saves: slots, load, rename, delete, export and import JSON |
 | Speed buttons | Pause, 1x, 2x, 4x, 8x (keys: Space, 1 to 4) |
 | D key | Debug overlay: every tap, double tap and what it hit |
@@ -59,15 +61,30 @@ Modern borders: [Natural Earth](https://www.naturalearthdata.com/) (public domai
 
 ## What changed in this version
 
-1. **Double tap fixed.** Custom pointer detection: two taps within 300 ms and 20 px, ignored if the pointer moved enough to pan. Mouse and touch. Every tap is hit tested (country, building, ship, water). Right-click and long press also open the menu. A ripple marks each tap, and the D key shows a debug log.
-2. **Menus close.** The round menu closes on outside tap, Escape or its X. The build toolbar and tech panel have toggle buttons and remember open or closed between sessions.
-3. **Saves.** Multiple slots showing era, country, time saved and world %. Autosave every 60 s into its own slot plus a Save button. Load, delete (two taps), rename, export and import JSON. IndexedDB, with localStorage as fallback. A load restores land, troops, gold, buildings, ships, trade routes, alliances, wars, war methods, control, tech and speed.
-4. **Diplomacy is Alliance, Trade and War only.** Gifts, embargoes, sending troops and the other options are gone. The player's trade routes have no limit.
-5. **Visible trade.** Owner-coloured trade boats sail along real water paths. Land-connected partners get rail lines with trains, and factories run trains to your cities. More routes means more vehicles and more gold. Zoomed out, vehicles draw as batched dots.
-6. **Buildings:** City, Factory, Port, Airbase, Defense Post. Each costs more the more of that type you own, can be upgraded, shows an owner-coloured icon, and is captured with its tile.
-7. **Warships.** Buy one on any water tile (needs a port), tap it then tap water to move it. It fights on its own, captures enemy trade ships (cargo gold to you, their route cut for 60 s), blockades enemy ports and shells coastal buildings.
-8. **War methods.** Ground, Air, Drones, Cyber, Naval, each with its own map effect and game effect.
-9. **Control % and Annex** replace capital annexing and every other way to take a country.
+**Look**
+- **Design tokens:** every colour, font, spacing step, corner radius, shadow, easing and the map palette live in `css/theme.css`.
+- **WebGL map:**
+  - relief on the real mountain ranges, with biome colours and hillshade
+  - an ocean that is darker offshore, with moving water, surf and a soft land shadow
+  - owner colour as a 46% tint over the terrain, with thin smooth borders: gold for your frontier, red at war
+  - without WebGL2 (or with `?nogl` in the URL), the old 2D map is used
+- **Sprites:** top-down art for cities, factories (smoking), ports, airbases and star forts. Ships have wakes, trains have shadows.
+- **Labels:** country names scale smoothly, fade in, never cover a bigger label and move off cities.
+- **Panels:** frosted paper with grain, eased open and close, and hover, press and focus states on every button.
+
+**Motion**
+- **Camera:** time-based easing, and the map glides on after a fast drag.
+- **Fronts:** captured land soaks in with a short glow instead of flipping square by square.
+- **Vehicles and counters:** ships and trains turn smoothly and ships roll a little. Top-bar numbers count up or down.
+
+**Realism**
+- **Population and money:** troops follow population density and gold follows GDP, so Germany or Bengal are strong and Siberia is cheap but thin.
+- **Mountains:** attacks cost up to 3.2x more on high ground.
+- **Overstretch:** big AI empires get fewer troops from land far from their capital, as you already did.
+
+**Control**
+- **Army panel:** stance, home reserve, and per-front reinforce and recall.
+- **Tech tree:** prerequisites, with effects shown as numbers.
 
 ## Assumptions
 
@@ -76,3 +93,5 @@ Modern borders: [Natural Earth](https://www.naturalearthdata.com/) (public domai
 - **Ground push** keeps 45% of your troops at home, so turning it on cannot empty your country.
 - **Naval assault** seizes a port with the shore around it (radius 4) once your ships sit next to it unopposed for 10 s (5 s with the battleship-tier unlock).
 - **Flags** are flag icons in the country's colour.
+- **Terrain** has no real elevation data: relief is procedural, anchored to the real mountain ranges, deserts and rainforests.
+- **Recall** brings 85% of an attack's troops home; the rest are lost on the way back.
