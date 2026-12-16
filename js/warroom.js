@@ -147,6 +147,7 @@
         ]);
         const myFronts = war.fronts.filter((f) => f.x === me || f.y === me);
         body += myFronts.length ? myFronts.map((f) => frontCard(war, f)).join('') : '<p class="hint">You have no front in this war: no shared border and no transports to land troops. Build transports or support allies with a naval blockade.</p>';
+        if (UI.conductBlock) body += UI.conductBlock(war);
         body += `<div class="btnrow">${UI.btn('Negotiate peace', 'askPeace', war.id, { cls: 'primary', icon: 'scroll' })}</div>`;
         body += `<h4 class="list-h">Battle log</h4><div class="wlog">${war.log.slice(-8).reverse().map((l) => `<p><time>${U.date(l.day)}</time>${U.esc(l.text)}</p>`).join('')}</div>`;
         html += UI.section(`${U.esc(G.c(war.leadA).name)} vs ${U.esc(G.c(war.leadB).name)}`, body, 'swords');

@@ -170,7 +170,7 @@
   function trading(a, b) { return G.S.trades.some((t) => (t.a === a && t.b === b) || (t.a === b && t.b === a)); }
 
   // Buttons that make sense right now for this spot on the map.
-  function optionsFor(rid, zone) {
+  function baseOptions(rid, zone) {
     const me = P(), out = [];
     if (!rid) {
       if (zone) out.push({ icon: 'anchor', tip: 'Admiralty: build and move fleets', tone: 'info', run: () => UI.act('tab', 'navy') });
@@ -222,6 +222,16 @@
     return out;
   }
 
+  // other modules add their own buttons; "Details" stays last
+  UI.radialExtras = UI.radialExtras || [];
+  function optionsFor(rid, zone) {
+    const out = baseOptions(rid, zone);
+    const tail = out.length && out[out.length - 1].icon === 'map' ? out.pop() : null;
+    for (const fn of UI.radialExtras) { try { fn(out, rid, zone); } catch (e) { console.error(e); } }
+    if (tail) out.push(tail);
+    return out;
+  }
+
   function openMenu(rid, pos, zone) {
     closeMenu();
     if (!G.S || Main.picking) return;
@@ -230,7 +240,7 @@
     const owner = rid && G.S.regions[rid].owner;
     menu = document.createElement('div');
     menu.className = 'radial';
-    const R = opts.length <= 4 ? 58 : opts.length <= 6 ? 66 : 76;
+    const R = opts.length <= 4 ? 58 : opts.length <= 6 ? 66 : opts.length <= 8 ? 78 : 92;
     menu.style.left = pos.clientX + 'px'; menu.style.top = pos.clientY + 'px';
     const title = owner ? G.c(owner).name + (rid ? ' · ' + G.R[rid].name : '') : rid ? G.R[rid].name : 'Open sea';
     let html = `<div class="rad-ripple"></div><div class="rad-title">${U.esc(title)}</div><button class="rad-x" data-rad="x" title="Close (Esc)">${Icons.svg('close', 16)}</button>`;

@@ -321,3 +321,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .arm.on { background: #a23a31; border-color: #7a241d; color: #fff; }
 .arm.locked { opacity: .4; cursor: not-allowed; }
 .arm:disabled.on { cursor: default; }
+
+/* conduct of war */
+.conduct-row { gap: 6px; flex-wrap: wrap; }
+.conduct-row b { font-weight: 600; }
+.conduct-row small.dim { flex-basis: 100%; order: 9; }
+.choice.static b svg { vertical-align: -3px; }
