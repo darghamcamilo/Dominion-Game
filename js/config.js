@@ -55,6 +55,11 @@ const CONFIG = {
     sight: 22,                       // spots enemy ships this far away
     speed: 1.4,
     patrolRadius: 70,
+    leash: 30,                       // a warship with orders chases enemies only this far from its spot
+    bombardRange: 8, bombard: 1.2,   // shells enemy coastal buildings within 8 tiles (building hp 100)
+    blockadeRange: 6,                // an enemy warship this close blockades a port
+    cargoMult: 3,                    // a captured trade ship pays 3 deliveries' worth of gold
+    routeRebuild: 60,                // the victim's route is cut for this many seconds
   },
   trade: {
     interval: 4,                     // a trade boat or train leaves every N seconds per route (alternating ends)

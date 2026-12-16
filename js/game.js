@@ -272,9 +272,11 @@ const G = {
       const pa = this.portWater(a), pb = this.portWater(b);
       if (pa.size && pb.size) path = Grid.waterPath(this.g, [...pb], (c) => pa.has(c), 60000);
     }
+    const nearPort = (i, cell) => { let best = null, bd = Infinity; for (const p of this.owned(i, 'port')) { const d = this.cellDist(p.cell, cell); if (d < bd) { bd = d; best = p; } } return best ? best.id : null; };
     if (path) path = Grid.straighten(this.g, path, false);
     const len = rail ? rail.length : path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
-    const route = { a, b, kind: rail ? 'rail' : path ? 'sea' : 'none', path, rail, len, t: CONFIG.trade.interval * Math.random(), dir: 0 };
+    const route = { a, b, kind: rail ? 'rail' : path ? 'sea' : 'none', path, rail, len, t: CONFIG.trade.interval * Math.random(), dir: 0,
+      pa: path ? nearPort(a, path[0]) : null, pb: path ? nearPort(b, path[path.length - 1]) : null };
     r.route = route; S.routes.push(route); S.routesVer = (S.routesVer || 0) + 1;
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('trade', this.isPlayer(a) ? b : a, 'trade');
     return true;
@@ -298,6 +300,7 @@ const G = {
       r.t += dt;
       if (r.t < T.interval) continue;
       r.t = 0;
+      if (this.routeBlocked(r)) continue; // blockaded port or route cut by a captured ship
       const fromA = r.dir === 0; r.dir ^= 1;
       const owner = fromA ? r.a : r.b;
       if (r.kind === 'rail') S.ships.push({ kind: 'train', owner, route: r, path: r.rail, rev: !fromA, pos: 0, hp: 1, speed: T.trainSpeed });
@@ -465,20 +468,6 @@ const G = {
     return { ok: true, mode: 'boat', target: o };
   },
   warshipCost(c) { const W = CONFIG.warships; return Math.round(W.cost * (1 + W.costGrowth * c.warships)); },
-  buildWarship(i) {
-    const S = this.S, c = S.C[i], W = CONFIG.warships, g = this.g;
-    const ports = this.owned(i, 'port');
-    if (!ports.length) return { ok: false, why: 'You need a port.', code: 'port' };
-    if (c.warships >= W.max) return { ok: false, why: 'Your navy is at its limit.' };
-    const cost = this.warshipCost(c);
-    if (c.gold < cost) return { ok: false, why: `Need ${U.num(cost)} gold.` };
-    const water = Grid.waterAround(g, ports[(Math.random() * ports.length) | 0].cell);
-    if (!water.length) return { ok: false, why: 'No open water near your ports.' };
-    c.gold -= cost; c.warships++;
-    const w = water[0];
-    S.ships.push({ kind: 'war', owner: i, x: w % g.cols + 0.5, y: ((w / g.cols) | 0) + 0.5, hp: W.hp, goal: null, tgt: null, stuck: 0, scan: 0 });
-    return { ok: true };
-  },
   shipPos(s) {
     if (s.kind === 'war') return [s.x, s.y];
     const p = s.path, n = p.length, g = this.g;
@@ -494,31 +483,9 @@ const G = {
       if (!S.C[s.owner].alive) { s.dead = true; continue; }
       if (s.kind === 'war') { this.warshipMove(s); continue; }
       s.pos += s.speed;
-      if (s.pos >= s.path.length - 1) { s.dead = true; s.kind === 'boat' ? this.boatArrive(s) : s.line ? this.payLine(s) : this.paid(s.route); }
+      if (s.pos >= s.path.length - 1) { s.dead = true; s.kind === 'boat' ? this.boatArrive(s) : s.line ? this.payLine(s) : s.route && !this.routeBlocked(s.route) && this.paid(s.route); }
     }
-    // combat
-    const wars = S.ships.filter((s) => s.kind === 'war' && !s.dead);
-    for (const w of wars) {
-      if (--w.scan <= 0) {
-        w.scan = 5; w.tgt = null;
-        let bd = W.sight * W.sight;
-        for (const o of S.ships) {
-          if (o.dead || o === w || o.kind === 'train' || o.owner === w.owner || !this.rel(w.owner, o.owner).war) continue;
-          const [ox, oy] = this.shipPos(o), d = (ox - w.x) ** 2 + (oy - w.y) ** 2;
-          if (d < bd) { bd = d; w.tgt = o; }
-        }
-      }
-      const t = w.tgt;
-      if (t && !t.dead) {
-        const [tx, ty] = this.shipPos(t);
-        if ((tx - w.x) ** 2 + (ty - w.y) ** 2 <= W.range * W.range) {
-          t.hp -= W.damage * (1 + S.C[w.owner].fx.navy);
-          w.firing = 3;
-          if (t.hp <= 0) this.sink(t, w.owner);
-        }
-      }
-      if (w.firing) w.firing--;
-    }
+    this.navalTick();
     if (S.ships.some((s) => s.dead)) S.ships = S.ships.filter((s) => !s.dead);
   },
   sink(s, by) {
@@ -537,38 +504,6 @@ const G = {
     const at = { from: i, to: o, troops: s.troops, cands: [t], landing: t, aimI: -1, aimJ: -1, takeover: !!s.takeover };
     S.attacks.push(at);
   },
-  warshipMove(w) {
-    const S = this.S, g = this.g, W = CONFIG.warships, c = S.C[w.owner];
-    let gx, gy;
-    if (w.tgt && !w.tgt.dead) [gx, gy] = this.shipPos(w.tgt);
-    else {
-      if (!w.goal || w.stuck > 25 || (Math.abs(w.goal[0] - w.x) + Math.abs(w.goal[1] - w.y) < 2)) {
-        w.stuck = 0;
-        const arr = c.coastArr;
-        let pick = null;
-        for (let k = 0; k < 12 && arr.length; k++) {
-          const x = arr[(Math.random() * arr.length) | 0];
-          const xi = x % g.cols, xj = (x / g.cols) | 0;
-          if (Math.abs(xi - w.x) + Math.abs(xj - w.y) > W.patrolRadius) continue;
-          const wa = Grid.waterAround(g, x); if (!wa.length) continue;
-          pick = [wa[0] % g.cols + 0.5, ((wa[0] / g.cols) | 0) + 0.5]; break;
-        }
-        w.goal = pick || [w.x, w.y];
-      }
-      [gx, gy] = w.goal;
-    }
-    const dx = gx - w.x, dy = gy - w.y, d = Math.hypot(dx, dy);
-    if (d < 0.5) return;
-    const sp = Math.min(W.speed, d), base = Math.atan2(dy, dx);
-    for (const off of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
-      const nx = w.x + Math.cos(base + off) * sp, ny = w.y + Math.sin(base + off) * sp;
-      const cell = Math.floor(ny) * g.cols + Math.floor(nx);
-      if (nx < 0 || ny < 0 || nx >= g.cols || ny >= g.rows || g.region[cell] >= 0) continue;
-      w.x = nx; w.y = ny; w.dir = base + off; if (off) w.stuck++; return;
-    }
-    w.stuck += 5;
-  },
-
   // ================================================================ tech
   // Base price plus some seconds of income, rounded to 100, so a big empire still has to save up.
   techCost(c, t) { const T = CONFIG.tech[t]; return Math.round((T.cost + (T.income || 0) * this.goldRate(c)) / 100) * 100; },
@@ -627,6 +562,7 @@ const G = {
     if (S.ticks % 30 === 0) this.updateLabels();
     if (S.ticks % 10 === 5) this.takeoverTick();
     if (S.ticks % 10 === 0) {
+      this.blockadeTick();
       for (const c of S.C) if (c && c.alive) c.coastArr = c.coast.size ? [...c.coast] : [];
       this.checkEnd();
       for (const p of S.proposals) if (p.shown >= 0 && S.time - p.shown > CONFIG.diplomacy.proposalSeconds) p.expired = true;

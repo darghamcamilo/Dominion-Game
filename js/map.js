@@ -271,6 +271,14 @@ const MapView = {
         case 'troops': Draw.badge(ctx, x, y + rise, 13 * pop, '#3c9a58', 'arrow'); break;
         case 'no': Draw.badge(ctx, x, y + rise, 12 * pop, '#8b919a', 'x'); break;
         case 'gold': Draw.coin(ctx, x, y - 30 + rise * 2, 14 * pop); MapView.text(ctx, '+' + U.num(f.data.amount), x, y - 52 + rise * 2, 15, '#7a5600', 'rgba(255,248,220,.95)', 700); break;
+        case 'capture': Draw.coin(ctx, x, y - 14 + rise, 10 * pop); if (f.data.amount) MapView.text(ctx, '+' + U.num(f.data.amount), x, y - 34 + rise, 13, f.data.good ? '#1f6c38' : '#9c2a1f', 'rgba(255,255,255,.95)', 700); break;
+        case 'shell': {
+          const [tx, ty] = this.cellScreen(f.data.cell), q = Math.min(1, p * 2.2), hx = x + (tx - x) * q, hy = y + (ty - y) * q - Math.sin(q * Math.PI) * 30;
+          ctx.fillStyle = '#2b2722'; ctx.beginPath(); ctx.arc(hx, hy, 2.5, 0, 7); ctx.fill();
+          if (q >= 1) { ctx.fillStyle = '#ff9a3c'; ctx.beginPath(); ctx.arc(tx, ty, 5 + (p - 0.45) * 30, 0, 7); ctx.fill(); }
+          break;
+        }
+        case 'boom': { ctx.fillStyle = '#ff9a3c'; ctx.beginPath(); ctx.arc(x, y, 6 + p * 22, 0, 7); ctx.fill(); ctx.fillStyle = '#ffe08a'; ctx.beginPath(); ctx.arc(x, y, 3 + p * 10, 0, 7); ctx.fill(); break; }
         case 'build': { ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 8 + p * 26, 0, 7); ctx.stroke(); break; }
         case 'sink': {
           ctx.strokeStyle = f.data.good ? '#ffffff' : '#cf4538'; ctx.lineWidth = 2.5;
@@ -413,8 +421,16 @@ const MapView = {
         else Ships.draw(ctx, x, y, 6 * size, x2 >= x ? 1 : -1, 'trade', art, S.C[sh.owner].color, false);
       }
     }
+    const sel = typeof UI !== 'undefined' ? UI.selShip : null;
+    if (sel && !sel.dead && sel.order) { // planned course of the selected warship
+      ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = 'rgba(255,211,77,.9)'; ctx.lineWidth = 2; ctx.beginPath();
+      const [sx, sy] = pos(sel); ctx.moveTo(sx, sy);
+      for (let k = sel.order.k; k < sel.order.path.length; k += 2) { const [px, py] = this.cellScreen(sel.order.path[k]); ctx.lineTo(px, py); }
+      ctx.stroke(); ctx.restore();
+    }
     for (const sh of navy) {
       const [x, y] = pos(sh); if (!on(x, y)) continue;
+      if (sh === sel && !sh.dead) { ctx.save(); ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke(); ctx.restore(); }
       let dir = 1;
       if (sh.kind === 'war') dir = Math.cos(sh.dir || 0) >= 0 ? 1 : -1;
       else { const [gx, gy] = G.shipPos(sh), [nx] = G.shipPos({ ...sh, pos: sh.pos + 1 }); dir = nx >= gx ? 1 : -1; }
