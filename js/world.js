@@ -2,6 +2,7 @@
 // warship formations, wakes and smoke. Everything is derived from the game state; nothing here changes it.
 const World = {
   era: null, tier: 'modern',
+  iconK: 0.65, cityK: 0.75, // map sprites drawn at this share of their old size
   MW: 720, MH: 360, land: null, cost: null,
   cities: [], factories: [], mills: [], rails: [], railSig: '',
   legs: new Map(), cityCache: new Map(),
@@ -440,7 +441,7 @@ const World = {
     }
     // factories / mills
     this.visChimneys = []; this.visMills = [];
-    const fR = 0.16 * pxDeg * (1 + 1.2 / Math.sqrt(s));
+    const fR = 0.16 * pxDeg * (1 + 1.2 / Math.sqrt(s)) * this.iconK;
     if (fR >= 3) for (const f of this.factories) {
       const [x, y] = mv.toScreen(f.wx, f.wy); if (!onScreen(x, y, 40)) continue;
       const img = this.factoryImage(f, fR * d);
@@ -448,7 +449,7 @@ const World = {
       const c = Math.cos(f.ang), sn = Math.sin(f.ang);
       for (const [cx, cy] of img.chimneys) this.visChimneys.push([x + (cx * c - cy * sn) / d, y + (cx * sn + cy * c) / d, fR, f.seed]);
     }
-    const mR = 0.09 * pxDeg * (1 + 1.2 / Math.sqrt(s));
+    const mR = 0.09 * pxDeg * (1 + 1.2 / Math.sqrt(s)) * this.iconK;
     if (mR >= 2.5) for (const m of this.mills) {
       const [x, y] = mv.toScreen(m.wx, m.wy); if (!onScreen(x, y, 30)) continue;
       ctx.fillStyle = 'rgba(20,24,30,.35)'; ctx.beginPath(); ctx.arc(x + mR * 0.25, y + mR * 0.3, mR * 0.5, 0, 7); ctx.fill();
@@ -459,7 +460,7 @@ const World = {
     this.visCities = [];
     for (const c of this.cities) {
       const [x, y] = mv.toScreen(c.wx, c.wy);
-      const R = c.size * pxDeg * (0.9 + 1.2 / Math.sqrt(s));
+      const R = c.size * pxDeg * (0.9 + 1.2 / Math.sqrt(s)) * this.cityK * (c.boost || 1);
       if (!onScreen(x, y, R * 1.6 + 10)) continue;
       const owner = G.S.regions[c.rid].owner, co = owner && G.c(owner), capital = co && co.home === c.rid && (c.cls <= 2 || !this.byRegion[c.rid].some((o) => o.cls <= 2));
       if (R < 4.5) { // world zoom: a neat marker for important places only
@@ -525,7 +526,7 @@ const World = {
     for (const [x, y, r, seed] of this.visMills || []) this.drawMill(ctx, x, y, r, seed);
     this.updateSmoke(ctx, mv, dt, s);
   },
-  shipLen(s, big) { return U.clamp(12 * Math.pow(s, 0.58), 11, 72) * (big || 1); },
+  shipLen(s, big) { return U.clamp(12 * Math.pow(s, 0.58), 11, 72) * (big || 1) * this.iconK; },
   drawWake(ctx, x, y, a, len, wid, speed) {
     if (speed <= 0.01) return;
     ctx.save(); ctx.translate(x, y); ctx.rotate(a);
@@ -572,7 +573,7 @@ const World = {
   drawTrains(ctx, mv, s) {
     if (s < 2.4) return;
     const railway = this.tier === 'steam' || this.tier === 'modern';
-    const carLen = U.clamp(3.2 * Math.pow(s, 0.66), 6, 30);
+    const carLen = U.clamp(3.2 * Math.pow(s, 0.66), 6, 30) * this.iconK;
     const runs = this.rails.map((r) => ({ track: r.track, seed: r.a.seed + r.b.seed })).concat((this.landTracks || []).map((l, i) => ({ track: l.track, seed: 0.5 + i * 0.13, main: true })));
     for (const run of runs) {
       const tr = run.track; if (tr.len < 0.02) continue;

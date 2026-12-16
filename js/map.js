@@ -590,6 +590,8 @@ const MapView = {
       if (items.length > max) { more = items.length - (max - 1); items = items.slice(0, max - 1); }
       const rows = items.length + (more ? 1 : 0), gap = 23;
       const y0 = y - (rows - 1) * gap / 2;
+      const K = 0.72, hit0 = this.fleetHits.length; // badges drawn smaller, around the zone anchor
+      ctx.save(); ctx.translate(x, y); ctx.scale(K, K); ctx.translate(-x, -y);
       ctx.font = "600 11px 'Fredoka', system-ui, sans-serif";
       items.forEach((it, i) => {
         const f = it.f, c = G.c(it.owner); if (!c) return;
@@ -621,6 +623,8 @@ const MapView = {
         ctx.strokeStyle = 'rgba(60,50,30,.4)'; ctx.lineWidth = 1; ctx.stroke();
         ctx.fillStyle = '#4a4030'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x, by + 9.5); ctx.restore();
       }
+      ctx.restore();
+      for (let i = hit0; i < this.fleetHits.length; i++) { const h = this.fleetHits[i]; h.x = x + (h.x - x) * K; h.y = y + (h.y - y) * K; h.w *= K; h.h *= K; }
     }
     // movement arrow of selected fleet
     const sf = this.selectedFleet;
