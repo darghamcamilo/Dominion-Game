@@ -15,11 +15,24 @@ const MapView = {
     modern: { bg: '#18202a', oceanA: '#8cc4e8', oceanB: '#4f8fc6', wave: 'rgba(20,60,110,.15)', rim: '#1d2a38', outline: '#1f2b37',
       shadow: 'rgba(10,25,45,.4)', border: 'rgba(31,43,55,.45)', label: '#1b2531', halo: 'rgba(255,255,255,.92)', grat: 'rgba(30,70,120,.14)', unclaimed: '#e6e3da', unclaimedDot: 'rgba(70,70,70,.3)' },
   },
-  get T() { return this.THEMES[(G.E && G.E.theme) || 'modern']; },
+  get T() { return this.css || this.THEMES[(G.E && G.E.theme) || 'modern']; },
+  // Map colours come from css/theme.css (the design system); the THEMES table above is the fallback and the 2D-only palette.
+  readTheme() {
+    const cs = getComputedStyle(document.body), v = (k) => cs.getPropertyValue(k).trim();
+    if (!v('--map-deep')) { this.css = null; this.glTheme = null; return; }
+    const probe = document.createElement('canvas').getContext('2d');
+    const rgb = (str) => { probe.fillStyle = '#000'; probe.fillStyle = str; const h = probe.fillStyle; if (h[0] === '#') return [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255); const m = h.match(/[\d.]+/g); return m.slice(0, 3).map((x) => +x / 255); };
+    const base = this.THEMES[(G.E && G.E.theme) || 'modern'];
+    this.css = { ...base, bg: v('--map-bg'), outline: v('--map-coast'), label: v('--map-label'), halo: v('--map-halo'), grat: v('--map-grat'), rim: v('--map-rim'), font: v('--map-font'), border: v('--map-border') || base.border };
+    this.glTheme = { bg: rgb(v('--map-bg')), deep: rgb(v('--map-deep')), mid: rgb(v('--map-mid')), shallow: rgb(v('--map-shallow')), ink: rgb(v('--map-ink')),
+      overlay: parseFloat(v('--map-overlay')) || 0.5, sepia: parseFloat(v('--map-sepia')) || 0, desat: 0.6 };
+  },
+  get gl() { return typeof MapGL !== 'undefined' && MapGL.ok && !!MapGL.landBuf; },
 
   init(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    if (typeof MapGL !== 'undefined' && !/[?&]nogl\b/.test(location.search)) MapGL.init();
     this.resize();
     window.addEventListener('resize', () => { this.resize(); this.dirty = true; });
     this.bindInput();
@@ -101,7 +114,9 @@ const MapView = {
       }
       this.zonePaths[z.id] = zp;
     }
-    this.wavePattern = null;
+    this.wavePattern = null; this._dots = null;
+    this.readTheme();
+    if (typeof MapGL !== 'undefined' && MapGL.ok) MapGL.build(G.M);
     this.dirty = true;
   },
   smoothRing(p, pts) {
@@ -121,22 +136,41 @@ const MapView = {
   // ---------------------------------------------------------------- view
   toWorld(sx, sy) { return [(sx - this.view.ox) / this.view.scale, (sy - this.view.oy) / this.view.scale]; },
   toScreen(wx, wy) { return [wx * this.view.scale + this.view.ox, wy * this.view.scale + this.view.oy]; },
-  clampView() {
-    const v = this.view;
+  clampView(target) {
+    const v = target || this.view;
     v.scale = U.clamp(v.scale, this.fit * CONFIG.map.minZoom, this.fit * CONFIG.map.maxZoom);
     const hw = 2.74 * v.scale, hh = 1.43 * v.scale;
     const mx = Math.max(0, hw - this.w / 2 + 40), my = Math.max(0, hh - this.h / 2 + 40);
     v.ox = U.clamp(v.ox, this.w / 2 - mx, this.w / 2 + mx);
     v.oy = U.clamp(v.oy, this.h / 2 - my, this.h / 2 + my);
   },
-  zoomAt(sx, sy, f) {
-    const [wx, wy] = this.toWorld(sx, sy);
-    this.view.scale *= f;
-    this.clampView();
-    this.view.ox = sx - wx * this.view.scale;
-    this.view.oy = sy - wy * this.view.scale;
-    this.clampView();
+  // Wheel zoom eases toward a goal around the pointer; the goal accumulates, so fast scrolling stays smooth.
+  zoomAt(sx, sy, f, instant) {
+    const base = this.goal || this.view;
+    const wx = (sx - base.ox) / base.scale, wy = (sy - base.oy) / base.scale;
+    const t = { scale: U.clamp(base.scale * f, this.fit * CONFIG.map.minZoom, this.fit * CONFIG.map.maxZoom) };
+    t.ox = sx - wx * t.scale; t.oy = sy - wy * t.scale;
+    this.clampView(t);
+    if (instant) { this.view = t; this.goal = null; } else this.goal = t;
     this.dirty = true;
+  },
+  // Camera motion is time based (the same feel at 30 or 144 fps): exponential ease toward the goal, plus a glide after a fast drag.
+  animate(now) {
+    const dt = Math.min(34, now - (this.lastAnim || now)); this.lastAnim = now;
+    let moved = false;
+    const f = this.fling;
+    if (f) {
+      this.view.ox += f.vx * dt; this.view.oy += f.vy * dt; this.clampView();
+      const decay = Math.exp(-dt / 260); f.vx *= decay; f.vy *= decay; moved = true;
+      if (Math.hypot(f.vx, f.vy) < 0.02) this.fling = null;
+    }
+    const t = this.goal;
+    if (t) {
+      const v = this.view, k = 1 - Math.exp(-dt / 85);
+      v.scale += (t.scale - v.scale) * k; v.ox += (t.ox - v.ox) * k; v.oy += (t.oy - v.oy) * k; moved = true;
+      if (Math.abs(t.scale - v.scale) < t.scale * 0.001 && Math.abs(t.ox - v.ox) < 0.4 && Math.abs(t.oy - v.oy) < 0.4) { this.view = { ...t }; this.goal = null; }
+    }
+    if (moved) this.dirty = true;
   },
   // Center a point in the part of the map not covered by floating panels.
   visibleCenterX() {
@@ -147,10 +181,10 @@ const MapView = {
   },
   centerOn(lon, lat, zoom) {
     const [x, y] = U.proj(lon, lat);
-    if (zoom) this.view.scale = this.fit * zoom;
-    this.view.ox = this.visibleCenterX() - x * this.view.scale;
-    this.view.oy = this.h / 2 - y * this.view.scale;
-    this.clampView(); this.dirty = true;
+    const t = { scale: zoom ? this.fit * zoom : (this.goal || this.view).scale };
+    t.ox = this.visibleCenterX() - x * t.scale;
+    t.oy = this.h / 2 - y * t.scale;
+    this.clampView(t); this.goal = t; this.fling = null; this.dirty = true; // glides there instead of jumping
   },
   bindInput() {
     const c = this.canvas; let drag = null, moved = false, lastTap = null, press = null;
@@ -158,12 +192,13 @@ const MapView = {
       if (!this.onDouble) return;
       this.onDouble(this.pick(x, y), { clientX: e.clientX, clientY: e.clientY, x, y }, this.zoneAt(x, y));
     };
-    c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    c.addEventListener('wheel', (e) => { e.preventDefault(); this.fling = null; this.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
     c.addEventListener('contextmenu', (e) => { e.preventDefault(); fire(e, e.offsetX, e.offsetY); });
     c.addEventListener('dblclick', (e) => e.preventDefault());
     c.addEventListener('pointerdown', (e) => {
       if (e.button === 2) return;
-      drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy }; moved = false; c.setPointerCapture(e.pointerId);
+      this.fling = null; this.goal = null;
+      drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, trail: [] }; moved = false; try { c.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ }
       clearTimeout(press);
       const ox = e.offsetX, oy = e.offsetY, ev = { clientX: e.clientX, clientY: e.clientY };
       press = setTimeout(() => { if (drag && !moved) { drag.long = true; fire(ev, ox, oy); } }, 550);
@@ -172,7 +207,10 @@ const MapView = {
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearTimeout(press); }
-        if (moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clampView(); this.dirty = true; c.style.cursor = 'grabbing'; }
+        if (moved) {
+          this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clampView(); this.dirty = true; c.style.cursor = 'grabbing';
+          const t = performance.now(); drag.trail = drag.trail.filter((q) => t - q[2] < 120); drag.trail.push([e.clientX, e.clientY, t]);
+        }
         return;
       }
       const hit = this.pick(e.offsetX, e.offsetY);
@@ -182,6 +220,10 @@ const MapView = {
     });
     c.addEventListener('pointerup', (e) => {
       c.style.cursor = 'default'; clearTimeout(press);
+      if (drag && moved && drag.trail.length > 1) { // let the map glide on after a quick drag
+        const a = drag.trail[0], b = drag.trail[drag.trail.length - 1], dt = b[2] - a[2];
+        if (dt > 8 && performance.now() - b[2] < 120) { const vx = (b[0] - a[0]) / dt, vy = (b[1] - a[1]) / dt; if (Math.hypot(vx, vy) > 0.25) { this.fling = { vx, vy }; this.lastAnim = performance.now(); } }
+      }
       if (drag && !moved && !drag.long && e.button !== 2) {
         const now = performance.now();
         // two taps within 320 ms and 22 px count as a double click (works for mouse, pen and touch)
@@ -315,16 +357,18 @@ const MapView = {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, top.width, top.height);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.drawChokepoints(this.ctx);
+    if (typeof World !== 'undefined') World.drawCityLabels(this.ctx, this); // first, so country names can avoid them
     this.drawLabels(this.ctx);
-    if (typeof World !== 'undefined') World.drawCityLabels(this.ctx, this);
     this.ctx = main;
     this.dirty = false;
   },
   frame(now) {
     if (!G.S || !this.sphere) return;
+    this.animate(now || performance.now());
     if (this.dirty || !this._base) this.draw();
     const ctx = this.ctx, d = this.dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (this.gl) { MapGL.render(this.view, this.w, this.h, d, this.glTheme, performance.now() / 1000); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); }
     ctx.drawImage(this._base, 0, 0);
     ctx.setTransform(d, 0, 0, d, 0, 0);
     if (typeof World !== 'undefined') World.drawDynamic(ctx, this, now || performance.now());
@@ -339,6 +383,7 @@ const MapView = {
     const W = (m) => ctx.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
     const Sx = () => ctx.setTransform(d, 0, 0, d, 0, 0);
     Sx();
+    if (this.gl) { this.drawBaseGL(); return; }
     ctx.fillStyle = T.bg; ctx.fillRect(0, 0, this.w, this.h);
     // vignette glow behind globe
     W();
@@ -404,6 +449,69 @@ const MapView = {
     if (this.mode === 'war' || this.mode === 'political') this.drawFronts(ctx);
   },
 
+  // WebGL mode: ocean and terrain are drawn underneath; this layer adds a see-through country tint (painted opaque on its
+  // own layer, then laid on at --map-overlay so shared borders don't double up), the coastline, borders and highlights.
+  drawBaseGL() {
+    const ctx = this.ctx, T = this.T, v = this.view, d = this.dpr, s = v.scale;
+    const W = () => ctx.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
+    const Sx = () => ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    W();
+    ctx.save(); ctx.clip(this.sphere);
+    ctx.strokeStyle = T.grat; ctx.lineWidth = 1 / s; ctx.stroke(this.grat);
+    if (this.mode === 'naval') this.drawZones(ctx, s);
+    // coastline: stroke twice as wide, then cut the land out, so only the seaward half stays
+    ctx.strokeStyle = T.outline; ctx.lineWidth = 2 * U.clamp(0.6 + (s / this.fit) * 0.1, 0.7, 1.4) / s; ctx.lineJoin = 'round';
+    for (const r of G.M.regions) ctx.stroke(this.paths[r.id]);
+    ctx.globalCompositeOperation = 'destination-out';
+    for (const r of G.M.regions) ctx.fill(this.paths[r.id]);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
+    // country tint
+    const tint = this.layer('_tint'), tc = tint.getContext('2d');
+    tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, tint.width, tint.height);
+    tc.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
+    for (const r of G.M.regions) { if (!G.S.regions[r.id].owner) continue; tc.fillStyle = this.fillFor(r.id); tc.fill(this.paths[r.id]); }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = this.mode === 'political' ? (this.glTheme ? this.glTheme.overlay : 0.5) : 0.72; // map modes keep their colour codes readable
+    ctx.drawImage(tint, 0, 0); ctx.globalAlpha = 1;
+    W();
+    for (const r of G.M.regions) {
+      const reg = G.S.regions[r.id];
+      if (reg.owner && reg.occ && reg.occ.pct > 0) {
+        ctx.save(); ctx.globalAlpha = Math.min(0.85, 0.25 + reg.occ.pct / 120);
+        const oc = G.c(reg.occ.by); const pat = this.getHatch(oc ? this.darken(oc.color, 0.35) : '#555');
+        pat.setTransform(new DOMMatrix().scale(1 / s)); ctx.fillStyle = pat;
+        ctx.fill(this.paths[r.id]); ctx.restore();
+      }
+    }
+    // borders: thin and dark between regions, stronger where the owner changes
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 0.7 / s; ctx.strokeStyle = T.border;
+    for (const r of G.M.regions) ctx.stroke(this.paths[r.id]);
+    const P = G.S.player;
+    ctx.save(); ctx.strokeStyle = 'rgba(255,214,90,.95)'; ctx.lineWidth = 2 / s;
+    for (const id of G.owned[P] || []) ctx.stroke(this.paths[id]);
+    ctx.restore();
+    const selOwner = this.selected && G.S.regions[this.selected] ? (G.S.regions[this.selected].owner || null) : null;
+    const selIds = selOwner ? G.owned[selOwner] : (this.selected ? [this.selected] : []);
+    if (selIds && selIds.length) {
+      ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.8 / s; ctx.shadowColor = 'rgba(255,255,255,.8)'; ctx.shadowBlur = 8 * d;
+      for (const id of selIds) ctx.stroke(this.paths[id]);
+      ctx.restore();
+    }
+    if (this.hover) {
+      ctx.save(); ctx.fillStyle = 'rgba(255,255,255,.16)';
+      const ho = G.S.regions[this.hover].owner;
+      for (const id of (ho ? G.owned[ho] : [this.hover])) ctx.fill(this.paths[id]);
+      ctx.restore();
+    }
+    W(); ctx.strokeStyle = T.rim; ctx.lineWidth = 1.5 / s; ctx.stroke(this.sphere);
+    Sx();
+    if (typeof World !== 'undefined') World.drawStatic(ctx, this);
+    if (this.mode === 'trade') this.drawTrade(ctx);
+    if (this.mode === 'war' || this.mode === 'political') this.drawFronts(ctx);
+  },
   drawZones(ctx, s) {
     for (const z of SEA_ZONES.zones) {
       const ctl = G.zoneControl ? G.zoneControl(z.id) : null;
@@ -424,7 +532,7 @@ const MapView = {
     const boxes = [];
     const countries = G.alive().slice().sort((a, b) => (this.labelArea[this.anchorRegion(b.id)] || 0) - (this.labelArea[this.anchorRegion(a.id)] || 0));
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const fam = G.E.theme === 'parchment' ? "'Cinzel', 'Palatino Linotype', Georgia, serif" : "'Fredoka', 'Trebuchet MS', system-ui, sans-serif";
+    const fam = G.E.theme === 'parchment' ? "'Cinzel', 'Palatino Linotype', Georgia, serif" : "'Inter', 'Segoe UI', system-ui, sans-serif";
     for (const c of countries) {
       // anchor: the largest owned region (prefers the country's own core)
       const ids = G.owned[c.id] || [];
@@ -439,14 +547,21 @@ const MapView = {
       const txt = G.E.theme === 'parchment' ? c.name : c.name.toUpperCase();
       ctx.font = `${G.E.theme === 'parchment' ? 600 : 600} ${px.toFixed(1)}px ${fam}`;
       const tw = ctx.measureText(txt).width * (G.E.theme === 'parchment' ? 1 : 1.08);
-      const box = [x - tw / 2, y - px / 2, x + tw / 2, y + px / 2];
+      const boxAt = (dy) => [x - tw / 2, y + dy - px / 2, x + tw / 2, y + dy + px / 2];
+      if (boxes.some((b) => { const q = boxAt(0); return !(q[2] < b[0] || q[0] > b[2] || q[3] < b[1] || q[1] > b[3]); })) continue;
+      // slide above or below a city in the way (least overlap wins); other country names still hide smaller ones
+      const cities = (typeof World !== 'undefined' && World.cityBoxes) || [];
+      const overlap = (q) => cities.reduce((t, b) => t + Math.max(0, Math.min(q[2], b[2]) - Math.max(q[0], b[0])) * Math.max(0, Math.min(q[3], b[3]) - Math.max(q[1], b[1])), 0);
+      let dy = 0, best = Infinity;
+      for (const t of [0, px * 1.15, -px * 1.15, px * 2.1, -px * 2.1]) { const o = overlap(boxAt(t)) + Math.abs(t) * 0.5; if (o < best - 1e-6) { best = o; dy = t; } if (o === 0) break; }
+      const box = boxAt(dy);
       if (boxes.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
       boxes.push(box);
       if (G.E.theme !== 'parchment' && ctx.letterSpacing !== undefined) ctx.letterSpacing = (px * 0.08).toFixed(1) + 'px';
       ctx.lineWidth = Math.max(2.5, px / 4.5); ctx.strokeStyle = T.halo; ctx.lineJoin = 'round';
-      ctx.strokeText(txt, x, y);
+      ctx.strokeText(txt, x, y + dy);
       ctx.fillStyle = c.id === G.S.player ? '#5a3c00' : T.label;
-      ctx.fillText(txt, x, y);
+      ctx.fillText(txt, x, y + dy);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     }
     // secondary labels: big detached territories (Greenland, Alaska, colonies) get their own small italic name
@@ -592,7 +707,7 @@ const MapView = {
       const y0 = y - (rows - 1) * gap / 2;
       const K = 0.72, hit0 = this.fleetHits.length; // badges drawn smaller, around the zone anchor
       ctx.save(); ctx.translate(x, y); ctx.scale(K, K); ctx.translate(-x, -y);
-      ctx.font = "600 11px 'Fredoka', system-ui, sans-serif";
+      ctx.font = "600 11px 'Inter', system-ui, sans-serif";
       items.forEach((it, i) => {
         const f = it.f, c = G.c(it.owner); if (!c) return;
         const label = (it.owner === P ? '' : c.name.slice(0, 3).toUpperCase() + ' ') + Math.round(it.n);

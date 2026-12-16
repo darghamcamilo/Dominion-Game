@@ -18,6 +18,16 @@ Then open http://localhost:8000.
 
 Tested in Chromium. Any current desktop browser should work. It is not designed for phones.
 
+## Look
+
+- **Design tokens:** every colour, font (Inter, with Cinzel for titles), spacing step, corner radius, shadow, easing and the map palette live in `css/theme.css`.
+- **Map:** a WebGL layer draws the ground and the sea under the countries:
+  - relief on the real mountain ranges, deserts and rainforests (procedural, there is no elevation data), with hillshade and fine texture
+  - an ocean that is darker offshore, with moving water, surf and a soft land shadow
+  - countries as a see-through tint, so the terrain shows, with a thin coastline and thin borders
+- **Fallback:** add `?nogl` to the URL (or use a browser without WebGL2) to get the classic flat map.
+- **Motion:** the camera eases when you zoom or jump to a country and glides on after a fast drag. Panels slide in, tab content fades in, and buttons all share the same hover, press and focus states.
+
 ## Controls
 
 | Input | Action |
