@@ -13,10 +13,21 @@ const MapView = {
     modern: { bg: '#18202a', oceanA: '#8cc4e8', oceanB: '#4f8fc6', wave: 'rgba(20,60,110,.14)', rim: '#1d2a38', outline: '#1f2b37',
       shadow: 'rgba(10,25,45,.4)', label: '#18212b', halo: 'rgba(255,255,255,.94)', grat: 'rgba(30,70,120,.13)', land: '#ebe8e0', dot: 'rgba(70,70,70,.25)' },
   },
-  get T() { return this.THEMES[(G.E && G.E.theme) || 'modern']; },
+  get T() { return this.css || this.THEMES[(G.E && G.E.theme) || 'modern']; },
+  // Map colours come from css/theme.css (the design system); the THEMES table above is only the fallback.
+  readTheme() {
+    const cs = getComputedStyle(document.body), v = (k) => cs.getPropertyValue(k).trim();
+    if (!v('--map-deep')) { this.css = null; return; }
+    const rgb = (s) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = s; const h = c.fillStyle; if (h[0] === '#') return [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255); const m = h.match(/[\d.]+/g); return m.slice(0, 3).map((x) => +x / 255); };
+    const base = this.THEMES[(G.E && G.E.theme) || 'modern'];
+    this.css = { ...base, bg: v('--map-bg'), outline: v('--map-coast'), label: v('--map-label'), halo: v('--map-halo'), grat: v('--map-grat'), rim: v('--map-rim'), font: v('--map-font') };
+    this.gl = { bg: rgb(v('--map-bg')), deep: rgb(v('--map-deep')), mid: rgb(v('--map-mid')), shallow: rgb(v('--map-shallow')), ink: rgb(v('--map-ink')),
+      overlay: parseFloat(v('--map-overlay')) || 0.42, sepia: parseFloat(v('--map-sepia')) || 0 };
+  },
 
   init(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d');
+    if (typeof MapGL !== 'undefined' && !/[?&]nogl\b/.test(location.search)) MapGL.init();
     this.resize();
     window.addEventListener('resize', () => { this.resize(); this.dirty = true; });
     this.bindInput();
@@ -53,6 +64,8 @@ const MapView = {
     this.tctx = this.terr.getContext('2d');
     this.img = this.tctx.createImageData(g.cols, g.rows);
     this.wave = null; this.dots = null; this.baseKey = null;
+    this.readTheme();
+    if (typeof MapGL !== 'undefined' && MapGL.ok) MapGL.build(g);
     this.dirty = true;
   },
   smoothRing(p, pts) {
@@ -80,11 +93,13 @@ const MapView = {
     if (!this.img || !G.S) return;
     for (let c = 0; c < G.g.N; c++) this.paintCell(c);
     this.box = [0, 0, G.g.cols - 1, G.g.rows - 1];
+    if (typeof MapGL !== 'undefined' && MapGL.ok) MapGL.repaint();
     this.dirty = true;
   },
   touch(c) {
     if (!this.img) return;
     const g = G.g;
+    if (typeof MapGL !== 'undefined' && MapGL.ok) { MapGL.touch(c); this.dirty = true; return; }
     this.paintCell(c);
     Grid.each4(g, c, (n) => this.paintCell(n));
     const i = c % g.cols, j = (c / g.cols) | 0, b = this.box;
@@ -312,6 +327,18 @@ const MapView = {
     this.flush();
     const ctx = this.ctx, v = this.view, d = this.dpr, s = v.scale, g = G.g;
     const key = [s, v.ox, v.oy, this.w, this.h, d, G.eraId].join();
+    const gl = typeof MapGL !== 'undefined' && MapGL.ok;
+    if (gl) {
+      // WebGL draws ocean, terrain and territory underneath; this canvas only adds coastline, grid lines and everything on top
+      MapGL.render(v, this.w, this.h, d, this.gl, performance.now() / 1000);
+      if (key !== this.baseKey) { this.renderOverlay(); this.baseKey = key; }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.drawImage(this.base, 0, 0);
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      this.drawLayers(ctx);
+      this.dirty = true; // water moves every frame
+      return;
+    }
     if (key !== this.baseKey) { this.renderBase(); this.baseKey = key; }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.base, 0, 0);
@@ -327,15 +354,41 @@ const MapView = {
     tc.drawImage(this.mask, 0, 0);
     ctx.drawImage(this.tlayer, 0, 0);
     ctx.setTransform(d, 0, 0, d, 0, 0);
+    this.drawLayers(ctx);
+    this.dirty = false;
+  },
+  drawLayers(ctx) {
     this.drawRoutes(ctx);
     this.drawWarfare(ctx);
     this.drawBuildings(ctx);
     this.drawShips(ctx);
     this.drawStrikes(ctx);
     this.drawLabels(ctx);
-    this.dirty = false;
     this.drawEffects(ctx);
     if (typeof UI !== 'undefined' && Main.mode === 'game') UI.follow();
+  },
+  // Angle that turns a port sprite's docks toward the nearest water.
+  seaAngle(cell) {
+    const g = G.g, ci = cell % g.cols, cj = (cell / g.cols) | 0; let sx = 0, sy = 0;
+    for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) { const c = (cj + dj) * g.cols + ci + di; if (c >= 0 && c < g.N && g.region[c] < 0) { sx += di; sy += dj; } }
+    return sx || sy ? Math.atan2(sy, sx) - Math.PI / 2 : 0;
+  },
+  // WebGL mode: transparent layer with the crisp coastline, faint graticule and the globe rim, cached per view.
+  renderOverlay() {
+    const W = this.canvas.width, H = this.canvas.height;
+    if (!this.base) this.base = document.createElement('canvas');
+    if (this.base.width !== W || this.base.height !== H) { this.base.width = W; this.base.height = H; }
+    const ctx = this.base.getContext('2d'), T = this.T, v = this.view, d = this.dpr, s = v.scale, z = s / this.fit;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
+    ctx.save(); ctx.clip(this.sphere);
+    ctx.strokeStyle = T.grat; ctx.lineWidth = 1 / s; ctx.stroke(this.grat);
+    ctx.restore();
+    // coastline: stroke twice as wide, then cut the land out, so only the seaward half stays (no internal region lines)
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = T.outline; ctx.lineWidth = 2 * U.clamp(0.6 + z * 0.1, 0.7, 1.4) / s; ctx.stroke(this.land);
+    ctx.globalCompositeOperation = 'destination-out'; ctx.fill(this.land); ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = T.rim; ctx.lineWidth = 1.5 / s; ctx.stroke(this.sphere);
   },
   // Ocean, coasts and empty land: only redrawn when the view moves.
   renderBase() {
@@ -382,12 +435,15 @@ const MapView = {
       const step = z < 1.5 ? 4 : z < 4 ? 2 : 1;
       const line = (path) => { rc.beginPath(); for (let k = 0; k < path.length; k += step) { const [x, y] = this.cellScreen(path[k]); k ? rc.lineTo(x, y) : rc.moveTo(x, y); } const [x, y] = this.cellScreen(path[path.length - 1]); rc.lineTo(x, y); };
       const rails = S.routes.filter((r) => r.rail).map((r) => r.rail).concat((S.lines || []).map((l) => l.rail));
-      if (z >= 2) { // sleepers
-        rc.setLineDash([1.2, 3.4]); rc.lineWidth = Math.min(6, 2 + z * 0.6); rc.strokeStyle = 'rgba(70,50,30,.32)';
+      // track: faint hairline when far, a dark rail with light sleepers when close
+      if (z >= 2) {
+        rc.lineWidth = Math.min(7, 2.5 + z * 0.5); rc.strokeStyle = 'rgba(40,30,20,.28)';
+        for (const p of rails) { line(p); rc.stroke(); }
+        rc.setLineDash([1, 3]); rc.lineWidth = Math.min(6, 2 + z * 0.45); rc.strokeStyle = 'rgba(235,225,205,.5)';
         for (const p of rails) { line(p); rc.stroke(); }
         rc.setLineDash([]);
       }
-      rc.lineWidth = z < 1.5 ? 0.9 : 1.4; rc.strokeStyle = z < 1.5 ? 'rgba(70,50,30,.35)' : 'rgba(55,40,25,.7)';
+      rc.lineWidth = z < 2 ? 0.7 : 1.1; rc.strokeStyle = z < 2 ? 'rgba(40,30,20,.22)' : 'rgba(45,35,25,.75)';
       for (const p of rails) { line(p); rc.stroke(); }
       rc.setLineDash([3, 5]); rc.lineWidth = 1.2; rc.strokeStyle = 'rgba(255,255,255,.45)';
       for (const r of S.routes) { if (!r.path || (r.a !== P && r.b !== P)) continue; line(r.path); rc.stroke(); }
@@ -420,8 +476,9 @@ const MapView = {
         const [x, y] = pos(sh); if (!on(x, y)) continue;
         const [gx2, gy2] = G.shipPos({ ...sh, pos: sh.pos + 1 }), [x2, y2] = this.gridScreen(gx2, gy2);
         const size = U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-        if (sh.kind === 'train') Trains.draw(ctx, x, y, Math.atan2(y2 - y, x2 - x), 4.2 * size, S.C[sh.owner].color);
-        else Ships.draw(ctx, x, y, 6 * size, x2 >= x ? 1 : -1, 'trade', art, S.C[sh.owner].color, false);
+        const ang = Math.atan2(y2 - y, x2 - x);
+        if (sh.kind === 'train') Sprites.train(ctx, x, y, ang, 3.6 * size, S.C[sh.owner].color);
+        else Sprites.ship(ctx, x, y, ang, 5.5 * size, 'trade', art, S.C[sh.owner].color, false);
       }
     }
     const sel = typeof UI !== 'undefined' ? UI.selShip : null;
@@ -434,11 +491,11 @@ const MapView = {
     for (const sh of navy) {
       const [x, y] = pos(sh); if (!on(x, y)) continue;
       if (sh === sel && !sh.dead) { ctx.save(); ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke(); ctx.restore(); }
-      let dir = 1;
-      if (sh.kind === 'war') dir = Math.cos(sh.dir || 0) >= 0 ? 1 : -1;
-      else { const [gx, gy] = G.shipPos(sh), [nx] = G.shipPos({ ...sh, pos: sh.pos + 1 }); dir = nx >= gx ? 1 : -1; }
-      const size = (sh.kind === 'war' ? 9 : 7.5) * U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-      Ships.draw(ctx, x, y, size, dir, sh.kind, art, S.C[sh.owner].color, sh.firing);
+      let ang = 0;
+      if (sh.kind === 'war') ang = sh.dir || 0;
+      else { const [gx, gy] = G.shipPos(sh), [nx, ny] = G.shipPos({ ...sh, pos: sh.pos + 1 }); ang = Math.atan2(ny - gy, nx - gx); }
+      const size = (sh.kind === 'war' ? 8 : 7) * U.clamp(0.75 + z * 0.08, 0.75, 2.2);
+      Sprites.ship(ctx, x, y, ang, size, sh.kind, art, S.C[sh.owner].color, sh.firing, 0, sh.kind !== 'war' || !!sh.order || sh.hold == null);
       if (sh.kind === 'boat' && z > 2.5) this.text(ctx, U.num(sh.troops), x, y - size * 1.3, 10, '#fff', 'rgba(0,0,0,.6)', 600);
     }
   },
@@ -456,12 +513,32 @@ const MapView = {
       }
       ctx.restore();
     }
-    const now = S.time;
+    const now = S.time, t = performance.now() / 1000, d = U.clamp(9 + z * 3.6, 13, 84);
     for (const b of S.buildings) {
       const [x, y] = this.cellScreen(b.cell);
-      if (x < -20 || y < -20 || x > this.w + 20 || y > this.h + 20) continue;
-      Draw.building(ctx, x, y, r * (b.capital ? 1.15 : 1), b.type, S.C[b.owner].color, z > 2.2 ? b.level : 1, b.capital, b.off > now, b.blockaded);
-      if (b.hp < CONFIG.buildings.hp && z > 2) { ctx.fillStyle = '#cf4538'; ctx.fillRect(x - r, y + r + 2, 2 * r * Math.max(0, b.hp) / CONFIG.buildings.hp, 2.5); }
+      if (x < -d || y < -d || x > this.w + d || y > this.h + d) continue;
+      if (b.type === 'port' && b.ang == null) b.ang = this.seaAngle(b.cell);
+      const dd = d * (b.type === 'city' ? 1 + Math.min(b.level, 5) * 0.06 : 1) * (b.capital ? 1.12 : 1);
+      if (dd < 21) { // far out a detailed sprite is just a speck: a clean owner-coloured marker reads better
+        const r = dd * (b.type === 'city' ? 0.3 : 0.24);
+        ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.arc(x + 0.6, y + 1.1, r + 1.2, 0, 7); ctx.fill();
+        ctx.fillStyle = S.C[b.owner].color; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+        ctx.lineWidth = 1.3; ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.stroke();
+        if (b.capital) { ctx.fillStyle = '#f2c94c'; ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, 7); ctx.fill(); }
+        continue;
+      }
+      Sprites.building(ctx, x, y, dd, { ...b, off: b.off > now }, S.C[b.owner].color, t, z);
+      if (b.level > 1 && z > 2.2) { // level pip
+        const px = x + dd * 0.42, py = y + dd * 0.42, pr = Math.max(6, dd * 0.13);
+        ctx.fillStyle = '#1d232b'; ctx.beginPath(); ctx.arc(px, py, pr, 0, 7); ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = `700 ${pr * 1.15}px ${this.T.font || 'Inter, sans-serif'}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(b.level, px, py + 0.5);
+      }
+      if (b.off > now) { ctx.save(); ctx.globalAlpha = 0.7; ctx.fillStyle = '#39ff88'; for (let k = 0; k < 4; k++) ctx.fillRect(x - dd / 2 + Math.random() * dd, y - dd / 2 + Math.random() * dd, dd * 0.35, 2); ctx.restore(); }
+      if (b.blockaded) { ctx.save(); ctx.strokeStyle = '#c8412f'; ctx.lineWidth = 2.5; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(x, y, dd * 0.68, 0, 7); ctx.stroke(); ctx.restore(); }
+      if (b.hp < CONFIG.buildings.hp && z > 2) {
+        const bw = dd * 0.8; ctx.fillStyle = 'rgba(20,20,20,.55)'; ctx.fillRect(x - bw / 2, y + dd * 0.66, bw, 4);
+        ctx.fillStyle = b.hp > 50 ? '#2f8f53' : '#c8412f'; ctx.fillRect(x - bw / 2, y + dd * 0.66, bw * Math.max(0, b.hp) / CONFIG.buildings.hp, 4);
+      }
     }
     if (typeof UI !== 'undefined' && UI.placing && UI.placing !== 'warship') {
       // placement hint: highlight your own spots that are free
@@ -523,21 +600,55 @@ const MapView = {
     }
     this.dirty = true;
   },
+  // Country names: size follows the country's on-screen size smoothly, fades in and out, and a smaller label that
+  // would overlap a bigger one is hidden (with a short fade, so nothing pops). The player's own label always wins.
   drawLabels(ctx) {
-    const S = G.S, T = this.T, g = G.g, px = g.cs * this.view.scale;
+    const S = G.S, T = this.T, g = G.g, px = g.cs * this.view.scale, font = T.font || 'Inter, system-ui, sans-serif';
+    const list = [];
     for (const c of S.C) {
       if (!c || !c.alive || !c.tiles) continue;
       const [x, y] = this.cellScreen(c.label.c);
-      const ext = c.label.size * px;
-      const fs = U.clamp(ext * 0.16, 0, 26);
-      const [cx, cy] = this.cellScreen(c.capital);
-      if (fs >= 6 || c.i === S.player) this.star(ctx, cx, cy, c.i === S.player ? 6 : 4, c.i === S.player ? '#ffcd3c' : '#fff', T.outline);
+      const fs = Math.min(30, c.label.size * px * 0.13);
       const k = S.ctrl && S.ctrl[c.i];
-      if (k && k.v > 0.001) this.ctrlRing(ctx, x, y - (fs >= 9 ? fs * 0.95 + 14 : 0), k.v, k.live);
-      if (fs < 9 || x < -100 || x > this.w + 100 || y < -40 || y > this.h + 40) continue;
-      this.text(ctx, c.name, x, y - fs * 0.15, fs, T.label, T.halo, c.i === S.player ? 700 : 600);
-      this.text(ctx, U.num(c.troops), x, y + fs * 0.85, Math.max(9, fs * 0.62), T.label, T.halo, 500);
+      if (k && k.v > 0.001) this.ctrlRing(ctx, x, y - (fs >= 9 ? fs * 0.9 + 16 : 0), k.v, k.live);
+      if (fs < 7 || x < -200 || x > this.w + 200 || y < -60 || y > this.h + 60) { c.labA = 0; continue; }
+      list.push({ c, x, y, fs, pri: (c.i === S.player ? 1e9 : 0) + fs });
     }
+    list.sort((a, b) => b.pri - a.pri);
+    const placed = [], z = this.view.scale / this.fit;
+    if (z > 1.6 && S.buildings) { // building sprites are obstacles too: a label slides off a city instead of covering it
+      const d = U.clamp(9 + z * 3.6, 13, 84) * 0.45;
+      for (const b of S.buildings) { if (b.type !== 'city') continue; const [bx, by] = this.cellScreen(b.cell); if (bx > -d && by > -d && bx < this.w + d && by < this.h + d) placed.push([bx - d, by - d, bx + d, by + d, 1]); }
+    }
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (const L of list) {
+      const { c, x, y, fs } = L, name = c.name.toUpperCase(), sp = fs * 0.1;
+      ctx.font = `700 ${fs}px ${font}`;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = sp + 'px';
+      const w = ctx.measureText(name).width;
+      const boxAt = (dy) => [x - w / 2 - 4, y + dy - fs * 0.75, x + w / 2 + 4, y + dy + fs * 1.25];
+      const over = (box, all) => placed.some((b) => (all || !b[4]) && box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
+      // try the label's own spot, then just below or above a city in the way; only other labels hide it
+      let dy = 0;
+      for (const t of [0, fs * 1.6, -fs * 1.6, fs * 2.6]) if (!over(boxAt(t), true)) { dy = t; break; }
+      L.y = y + dy; const box = boxAt(dy), hit = over(box, false);
+      const target = hit ? 0 : U.clamp((fs - 7) / 4, 0, 1);
+      c.labA = (c.labA || 0) + (target - (c.labA || 0)) * 0.2;
+      if (!hit) placed.push(box);
+      if (c.labA < 0.02) continue;
+      ctx.globalAlpha = c.labA;
+      const ly = L.y;
+      ctx.lineWidth = Math.max(2.2, fs * 0.17); ctx.strokeStyle = T.halo; ctx.strokeText(name, x, ly - fs * 0.1);
+      ctx.fillStyle = c.i === S.player ? '#5a3d00' : T.label; ctx.fillText(name, x, ly - fs * 0.1);
+      const ts = Math.max(9, fs * 0.55);
+      if (ts >= 9) {
+        ctx.font = `600 ${ts}px ${font}`; if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+        const num = U.num(c.troops); ctx.globalAlpha = c.labA * 0.9;
+        ctx.lineWidth = Math.max(2.2, ts * 0.24); ctx.strokeText(num, x, ly + fs * 0.72); ctx.fillStyle = T.label; ctx.fillText(num, x, ly + fs * 0.72);
+      }
+    }
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    ctx.restore();
   },
   // Control % ring above an enemy: gold arc, full and pulsing at 100% (Annex ready); grey while it fades after peace.
   ctrlRing(ctx, x, y, v, live) {

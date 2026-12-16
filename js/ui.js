@@ -75,6 +75,7 @@ const UI = {
   setShare(v) {
     this.S.share = U.clamp(v, 10, 100) / 100;
     const el = U.byId('sl-pct'); if (el) el.textContent = Math.round(this.S.share * 100) + '%';
+    const sl = U.byId('share'); if (sl) sl.style.setProperty('--fill', ((this.S.share * 100 - 10) / 90 * 100).toFixed(1) + '%');
     this.updateShare();
   },
   updateShare() { const n = U.byId('sl-n'); if (n) n.textContent = U.num(this.P.troops * this.S.share); },
@@ -102,8 +103,8 @@ const UI = {
   },
   renderWar() {
     const S = this.S, ws = G.warStatus(S.player), el = U.byId('warbar');
-    if (!ws) { el.classList.add('hidden'); return; }
-    el.classList.remove('hidden');
+    if (!ws) { U.vis(el, false); return; }
+    U.vis(el, true);
     const p = ws ? ws.mine / Math.max(1, ws.mine + ws.theirs) : 1;
     const dots = ws.enemies.slice(0, 4).map((e) => { const w = S.wars && S.wars[e], ms = w ? w.methods : [], cv = G.control(e);
       const ann = G.canAnnex(S.player, e) ? `<button class="ann" data-act="wb-annex" data-arg="${e}" data-tip="Annex ${U.esc(S.C[e].name)}">${Icons.svg('crown', 15)}</button>` : '';
@@ -215,7 +216,7 @@ const UI = {
   applyPanels() {
     for (const id of ['build', 'tech']) {
       const el = U.byId(id === 'build' ? 'buildbar' : 'techpanel'), on = this.panels[id];
-      el.classList.toggle('hidden', !on);
+      U.vis(el, on);
       const t = U.byId('tg-' + id); if (t) t.classList.toggle('on', on);
     }
     if (this.panels.build) this.renderBuild();
@@ -234,8 +235,8 @@ const UI = {
   },
   renderTech() {
     this.techDirty = false;
-    const P = this.P;
-    U.byId('techpanel').innerHTML = `<div class="ph">${Icons.svg('flask', 20)}<span></span><button class="x" data-act="panel" data-arg="tech" data-tip="Close">${Icons.svg('close', 16)}</button></div>
+    const P = this.P, el = U.byId('techpanel');
+    const html = `<div class="ph">${Icons.svg('flask', 20)}<span></span><button class="x" data-act="panel" data-arg="tech" data-tip="Close">${Icons.svg('close', 16)}</button></div>
       <div class="pb">` + CONFIG.tech.map((t, i) => {
         const own = P.techs[i], cost = G.techCost(P, i);
         return `<div class="tech ${own ? 'owned' : ''} ${i >= 6 ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
@@ -246,6 +247,7 @@ const UI = {
         return `<div class="tech ${own ? 'owned' : ''}"><span class="ticon">${Icons.svg(icon, 20)}</span><div class="tt"><b>${U.esc(name)}</b><small>${text}</small></div>
           ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyWarTech" data-arg="${k}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
       }).join('') + '</div>';
+    if (el.dataset.html !== html) { const pb = el.querySelector('.pb'), top = pb ? pb.scrollTop : 0; el.innerHTML = html; el.dataset.html = html; const nb = el.querySelector('.pb'); if (nb) nb.scrollTop = top; } // only when something changed, keeping the scroll
   },
   attack(cell, x, y) {
     const S = this.S, P = S.player;
@@ -263,16 +265,16 @@ const UI = {
   pingAt(o, icon) { const [x, y] = MapView.cellScreen(this.S.C[o].label.c); this.ping(x, y, icon); },
 
   // tiny tag: flag, name, troops, gold, relation dot
-  showTag(o, cell) { this.tagFor = o; this.tagCell = cell; this.renderTag(); U.byId('tag').classList.remove('hidden'); this.follow(); },
-  hideTag() { this.tagFor = 0; this.tagB = null; this.tagS = null; U.byId('tag').classList.add('hidden'); },
+  showTag(o, cell) { this.tagFor = o; this.tagCell = cell; this.renderTag(); U.vis(U.byId('tag'), true); this.follow(); },
+  hideTag() { this.tagFor = 0; this.tagB = null; this.tagS = null; U.vis(U.byId('tag'), false); },
   // Building tag: type, owner, level and what it does, as icons and numbers.
-  showSTag(s) { this.tagB = null; this.tagS = s; this.tagFor = s.owner; this.tagCell = G.shipCell(s); this.renderTag(); U.byId('tag').classList.remove('hidden'); this.follow(); },
-  showBTag(b) { this.tagB = b; this.tagFor = b.owner; this.tagCell = b.cell; this.renderTag(); U.byId('tag').classList.remove('hidden'); this.follow(); },
+  showSTag(s) { this.tagB = null; this.tagS = s; this.tagFor = s.owner; this.tagCell = G.shipCell(s); this.renderTag(); U.vis(U.byId('tag'), true); this.follow(); },
+  showBTag(b) { this.tagB = b; this.tagFor = b.owner; this.tagCell = b.cell; this.renderTag(); U.vis(U.byId('tag'), true); this.follow(); },
   bEffects(b) {
     const B = CONFIG.buildings, L = b.level, pct = (v) => '+' + Math.round(v * 100) + '%', ic = (n) => Icons.svg(n, 15);
     if (b.type === 'city') return `${ic(G.E.unitArt)}<b>${pct(B.city.troops * L)}</b>${ic('coin')}<b>${pct(B.city.gold * L)}</b>${ic('arrowup')}<b>${pct(B.city.growth * L)}</b>`;
     if (b.type === 'factory') return `${ic('arrowup')}<b>${pct(B.factory.growth * L)}</b>${ic('train')}<b>${(B.factory.trainEvery / L).toFixed(1)}s</b>`;
-    if (b.type === 'port') return `${ic('ship')}<b>${b.blockaded ? '✕' : '✓'}</b>${ic('coin')}<b>${G.S.routes.filter((r) => r.kind === 'sea' && (r.a === b.owner || r.b === b.owner)).length}</b>`;
+    if (b.type === 'port') return `${ic('ship')}${ic(b.blockaded ? 'noentry' : 'check')}${ic('coin')}<b>${G.S.routes.filter((r) => r.kind === 'sea' && (r.a === b.owner || r.b === b.owner)).length}</b>`;
     if (b.type === 'airbase') return `${ic('plane')}<b>${B.airbase.planes * L}</b>`;
     return `${ic('shield')}<b>×${(B.defense.mult + B.defense.perLevel * (L - 1)).toFixed(2)}</b>${ic('target')}<b>${B.defense.radius}</b>`;
   },
@@ -288,7 +290,7 @@ const UI = {
       const s = this.tagS; if (s.dead) { this.hideTag(); return; }
       this.tagCell = G.shipCell(s);
       U.byId('tag').innerHTML = `<div class="tag-h"><span class="bicon" style="background:${c.color}">${Icons.svg('ship', 16)}</span><b>${U.esc(G.E.ships.war)}</b></div>
-        <div class="tag-s">${Icons.svg('heart', 15)}<b>${Math.max(0, Math.round(s.hp))}</b>${Icons.svg('target', 15)}<b>${s.order ? '→' : s.hold != null ? '⚓' : '~'}</b>${this.relDot(c.i)}</div>`;
+        <div class="tag-s">${Icons.svg('heart', 15)}<b>${Math.max(0, Math.round(s.hp))}</b>${Icons.svg(s.order ? 'target' : s.hold != null ? 'anchor' : 'ship', 15)}${this.relDot(c.i)}</div>`;
       return;
     }
     if (this.tagB) {
@@ -336,7 +338,7 @@ const UI = {
   openRadial(t) {
     this.menu = t; this.menuFor = t.type === 'country' ? t.o : 0; this.menuCell = t.cell; this.radialAt = performance.now();
     this.renderRadial();
-    U.byId('radial').classList.remove('hidden');
+    U.vis(U.byId('radial'), true);
     this.follow();
   },
   renderRadial() {
@@ -362,7 +364,7 @@ const UI = {
       return `<button class="mb ${on ? 'on' : ''} ${ready.ok ? '' : 'locked'}" data-act="r-method" data-arg="${o}:${m}" data-tip="${U.esc(this.methodName(m))}${need ? ' · ' + need : ''}">${Icons.svg(this.methodIcon(m), 24)}${!ready.ok && ready.need !== 'cooldown' ? `<i class="lk">${Icons.svg('lock', 11)}</i>` : ''}${cd ? `<i class="cd">${cd}</i>` : ''}</button>`;
     }).join('') + '</div>';
   },
-  closeRadial() { this.menu = null; this.menuFor = 0; this.confirmFor = 0; const el = U.byId('radial'); el.classList.add('hidden'); el.dataset.html = ''; },
+  closeRadial() { this.menu = null; this.menuFor = 0; this.confirmFor = 0; const el = U.byId('radial'); U.vis(el, false); el.dataset.html = ''; },
   canAsk(o, kind) {
     const k = o + ':' + kind, t = this.askCd[k] || 0;
     if (this.S.time < t) return false;
@@ -450,8 +452,8 @@ const UI = {
     this.closeRadial();
     document.querySelectorAll('.tb-tools button').forEach((b) => b.classList.toggle('on', b.dataset.arg === id));
     const el = U.byId('pop');
-    if (!id) { el.classList.add('hidden'); return; }
-    el.classList.remove('hidden');
+    if (!id) { U.vis(el, false); return; }
+    U.vis(el, true);
     this.renderPop();
   },
   closePop() { if (this.pop) this.openPop(null); },
@@ -523,6 +525,6 @@ const UI = {
         <button class="ibtn" data-act="overWatch" data-tip="Keep watching">${Icons.svg('eye', 22)}</button>
         <button class="ibtn" data-act="overMenu" data-tip="Main menu">${Icons.svg('home', 22)}</button></div></div>`);
   },
-  modal(html) { const m = U.byId('modal'); m.innerHTML = `<div class="modal-card">${html}</div>`; m.classList.remove('hidden'); },
+  modal(html) { const m = U.byId('modal'); m.innerHTML = `<div class="modal-card">${html}</div>`; U.vis(m, true); },
   closeModal() { this.svOpen = false; const m = U.byId('modal'); m.classList.add('hidden'); m.innerHTML = ''; },
 };

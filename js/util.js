@@ -2,6 +2,19 @@
 const U = {
   clamp: (x, a, b) => Math.max(a, Math.min(b, x)),
   byId: (id) => document.getElementById(id),
+  // Show or hide with the open/close animations from style.css (.opening / .closing); hiding finishes after the exit animation.
+  vis(el, on) {
+    if (!el) return;
+    clearTimeout(el._vt);
+    const cl = el.classList;
+    if (on) {
+      if (cl.contains('hidden') || cl.contains('closing')) { cl.remove('hidden', 'closing', 'opening'); void el.offsetWidth; cl.add('opening'); el._vt = setTimeout(() => cl.remove('opening'), 400); }
+    } else if (!cl.contains('hidden')) {
+      cl.remove('opening'); cl.add('closing');
+      el._vt = setTimeout(() => { cl.add('hidden'); cl.remove('closing'); }, 170);
+    }
+  },
+  shown: (el) => !!el && !el.classList.contains('hidden') && !el.classList.contains('closing'),
   esc: (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
   rand: () => Math.random(),
   pick: (arr) => arr[Math.floor(Math.random() * arr.length)],

@@ -85,8 +85,8 @@ const Main = {
   setEra(id, quiet) {
     this.loadEra(id, () => {
       G.prepareEra(id);
-      MapView.build();
       document.body.dataset.theme = G.E.theme;
+      MapView.build();
       const ng = this.ng;
       if (ng.k < 0 || !G.cat[ng.k] || !G.cat[ng.k].cells) ng.k = (G.cat.find((x) => x.id === G.E.defaultPlayer) || G.cat[0]).k;
       ng.gov = G.cat[ng.k].gov;
