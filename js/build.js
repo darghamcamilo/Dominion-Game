@@ -8,7 +8,8 @@
 (function () {
   const P = () => G.S.player;
   const year = () => G.E.year + (G.S ? G.S.day / 365.25 : 0);
-  const rev = (c) => (c.lastBudget && c.lastBudget.revenue) || 0;
+  // daily revenue, never zero: a missing or empty budget must not make things free
+  const rev = (c) => Math.max((c.lastBudget && c.lastBudget.revenue) || G.budget(c).revenue || 0, (c.gdp || 0) * 0.02 / 365, 1e-6);
 
   CONFIG.economy.discretionaryRate = 0.05; // was 0.04: a quarter more tax money for everyone
   CONFIG.economy.idleYears = 3;            // gold above this many years of revenue leaks away

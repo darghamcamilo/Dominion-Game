@@ -4,7 +4,8 @@
 (function () {
   const P = () => G.S.player;
   const year = () => G.E.year + (G.S ? G.S.day / 365.25 : 0);
-  const rev = (c) => (c.lastBudget && c.lastBudget.revenue) || 0;
+  // daily revenue, never zero: a missing or empty budget must not make things free
+  const rev = (c) => Math.max((c.lastBudget && c.lastBudget.revenue) || G.budget(c).revenue || 0, (c.gdp || 0) * 0.02 / 365, 1e-6);
   const months = (c, m) => rev(c) * 30 * m;
   const addMod = (c, m) => { c.mods = c.mods || []; c.mods.push(m); };
   const rep = (id, d) => { const c = G.c(id); c.reputation = U.clamp(c.reputation + d, 0, 100); };
