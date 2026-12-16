@@ -1,165 +1,322 @@
-// Every balance number in one place. Times are in game seconds (1x speed = real seconds).
-const CONFIG = {
-  grid: { cols: 1100 },              // map tiles across the world; rows follow the projection
-  tickMs: 100,                       // one simulation tick = 0.1 game seconds
-  maxTicksPerFrame: 8,
-  speeds: [1, 2, 4, 8],
-  // Gestures: two taps within doubleMs and doublePx = double tap; moving more than the slop = pan, not a tap.
-  autosaveMs: 60000,
-  input: { doubleMs: 300, doublePx: 20, longMs: 500, mouseSlop: 6, touchSlop: 10 },
-
-  troops: {
-    base: 2500,                      // every country can hold at least this many
-    perWeight: 22,                   // max troops per unit of land weight (population-weighted tiles)
-    growth: 0.005,                   // share of max troops regrown per second when empty (slows as you fill up)
-    lateGame: { alive: 3, growth: 1.8 }, // when 3 or fewer rivals are left, your troops regrow 1.8x faster
-    startShare: 0.55,                // troops at game start, as share of max
-    playerStartFloor: 0.7,           // the player starts at least this full
-    overflowDecay: 0.02,             // per second, troops above max (after losing land) bleed off
-    far: { start: 150, range: 600, max: 0.4 }, // player only: land over `start` tiles from your capital adds up to 40% fewer troops
-  },
-  gold: {
-    perWeight: 0.55,                 // gold per second = perWeight * landWeight^exponent
-    exponent: 0.65,
-    startSeconds: 40,                // starting gold = this many seconds of income
-  },
-  attack: {
-    minTroops: 50,
-    neutralCost: 6,                  // troops to take one tile of empty land (times tile weight)
-    defenseBonus: 1.5,              // defenders fight better than attackers
-    defenderLoss: 0.6,               // defender troops lost per tile, as share of the attacker's cost
-    minTileCost: 2,
-    capitalMult: 15,                 // a capital tile is this much harder to take...
-    capitalArmy: 1,                  // ...and costs at least this share of the defender's whole army
-    smallCountryTiles: 600,          // countries smaller than this defend better...
-    smallCountryBonus: 0.6,          // ...up to +60% for the tiniest
-    speed: 0.3,                      // tiles taken per tick = speed * sqrt(frontier) * troop-ratio factor
-    neutralSpeed: 1.4,               // empty land is grabbed faster
-    clickBias: 0.04,                 // how strongly an attack pushes toward the tile you tapped
-    takeoverBias: 0.6,               // a Ground war push drives this hard toward its target area
-    ratioExp: 0.8, ratioMin: 0.3, ratioMax: 3, // front speed = (your attack / their troops)^0.8, clamped: 3x troops rolls through
-    conscript: 0.05,                 // each enemy tile you take adds this share of its troop value to your army at once
-    conscriptNeutral: 0.08,          // same for empty land
-    plunder: 0.5,                    // share of the loser's gold-per-tile you take with each tile
-  },
-  boats: {
-    maxPerCountry: 3,
-    speed: 2.5,                      // water tiles per tick
-    hp: 25,
-  },
-  warships: {
-    cost: 2500, costGrowth: 0.5,     // price rises 50% per warship you already have
-    max: 30,
-    hp: 100, damage: 2.2,            // per tick, scaled by navy tech
-    range: 3,                        // firing range in tiles
-    sight: 22,                       // spots enemy ships this far away
-    speed: 1.4,
-    patrolRadius: 70,
-    leash: 30,                       // a warship with orders chases enemies only this far from its spot
-    bombardRange: 8, bombard: 1.2,   // shells enemy coastal buildings within 8 tiles (building hp 100)
-    blockadeRange: 6,                // an enemy warship this close blockades a port
-    cargoMult: 3,                    // a captured trade ship pays 3 deliveries' worth of gold
-    routeRebuild: 60,                // the victim's route is cut for this many seconds
-  },
-  trade: {
-    interval: 4,                     // a trade boat or train leaves every N seconds per route (alternating ends)
-    payout: 0.9,                     // gold per arrival = payout * routeLength^0.8 (both sides)
-    trainSpeed: 1.6,                 // land tiles per tick
-    lengthExp: 0.8,
-    shipSpeed: 2,
-    shipHp: 15,
-  },
-  diplomacy: {
-    truceSeconds: 60,                // after peace an AI won't restart that war for this long (you can attack any time)
-    peaceAskCooldown: 20,
-    proposalSeconds: 15,             // AI offer bubbles disappear after this long
-    maxVisibleProposals: 3,
-    distrustSeconds: 180,            // after you break an alliance, nearby AIs refuse your offers this long
-  },
-  // Taking a capital annexes the whole country. Countries cut down to a scrap (mergeTiles or mergeShare of their start) are annexed too.
-  // Conquest bonus = eliminationBonus + their gold + bonusSeconds of your income.
-  conquest: { eliminationBonus: 3000, bonusSeconds: 20, mergeTiles: 12, mergeShare: 0.03 },
-  // Control % of an enemy at war with you. Cities and the capital count most. 100% unlocks Annex.
-  control: {
-    weights: { capital: 30, city: 12, port: 5, factory: 5, airbase: 3, defense: 2 },
-    landWeight: 0.3,     // 30% of control is land, 70% is the buildings it had when the war began
-    landGoal: 0.5,       // taking half its land counts as full land control
-    decay: 0.01,         // after peace control fades by 1 point per second
-    annexBonus: 5000, annexSeconds: 30,
+// =============================================================================================
+// DOMINION BALANCE CONFIG
+// Every tunable number in the game lives here. Money is in billions ($B) at modern scale.
+// Absolute prices (ships, tech, troop upkeep) are multiplied by the era's "eraScale" =
+// worldGDP(era) / economy.refWorldGdp, so the same numbers work for 1206 and 2026.
+// =============================================================================================
+window.CONFIG = {
+  time: {
+    msPerDayAt1x: 1000,          // one game day per second at 1x
+    speeds: [1, 2, 4],
+    maxDaysPerFrame: 6,
   },
 
-  // Buildings. Effects are per level and stack; each city/factory bonus is capped at +150%.
-  buildings: {
-    costGrowth: 0.15,                // each one you own of a type makes the next 15% dearer
-    upgradeMult: 0.8, maxLevel: 5, minSpacing: 4, hp: 100, cap: 1.5,
-    startCityTiles: 1500, startCitiesMax: 3, // every country starts with a capital city, a port, and a city per 1500 tiles (max 3)
-    city: { cost: 3000, troops: 0.06, gold: 0.08, growth: 0.05 },
-    factory: { cost: 4000, growth: 0.08, trainEvery: 5, payout: 1.2 },
-    port: { cost: 2500 },
-    airbase: { cost: 5000, planes: 3 },
-    defense: { cost: 1500, radius: 8, mult: 1.8, perLevel: 0.25 },
+  economy: {
+    refWorldGdp: 105000,          // world GDP the absolute prices below are written for
+    discretionaryRate: 0.04,      // share of GDP the state can spend freely each year
+    startTreasuryYears: 0.3,      // starting treasury = this many years of revenue
+    stabilityGrowthPerPoint: 0.0003, // extra yearly growth per stability point above 50
+    warGrowthPenalty: 0.02,       // yearly growth lost while at war
+    occupiedGrowthPenalty: 0.10,  // yearly growth lost at 100% occupation
+    stabilityIncome: [0.75, 1.2], // revenue multiplier at stability 0 and 100
+    debtInterest: 0.07,           // yearly interest on negative treasury
+    maxDebtYears: 1.0,            // debt cap = years of revenue; beyond it the army deserts
+    integrationDays: 900,         // days for conquered land to reach full yield
+    conqueredStartIntegration: 0.25,
+    tributeRate: 0.15,            // share of a vassal's revenue paid to its overlord
+    resourceDeficitThreshold: 3,  // resource access below this is a shortage
+    oilShortageIncome: 0.08,      // revenue lost with an oil (era: fuel/horses) shortage
+    metalShortageCost: 0.35,      // extra recruiting/shipbuilding cost with a metals shortage
+    foodShortageStability: 8,     // stability target lost with a food shortage
+    debtStabilityPenalty: 15,     // stability target lost at a full year of revenue in debt
   },
 
-  // War methods (Step 8). Unlock price = unlock + unlockIncome seconds of your gold income.
-  war: {
-    unlock: { air: 8000, drones: 6000, cyber: 10000, naval: 9000 }, unlockIncome: 30, groundReserve: 0.45,
-    air: { every: 6, cost: 500, killShare: 0.04, buildingDmg: 35, radius: 7, soften: 0.5, softenSec: 20, speed: 6 },
-    drones: { every: 3, cost: 150, swarm: 8, killShare: 0.012, techEdge: 0.3, buildingDmg: 15, radius: 4, speed: 4 },
-    cyber: { cost: 2000, duration: 25, cooldown: 60 },
-    naval: { every: 2, coastKill: 0.004, portRange: 3, captureSec: 10, beachhead: 4, battleship: 2, bombardBoost: 2 },
+  // Growth per year by era (pre-industrial economies barely grew).
+  eraGrowth: { khans: 0.002, conquest: 0.003, napoleon: 0.006, greatwar: 0.015, ww2: 0.02, coldwar: 0.045, modern: 0.025 },
+  // How much long-distance trade mattered: scales trade deal value (medieval trade was thin).
+  eraTrade: { khans: 0.35, conquest: 0.45, napoleon: 0.6, greatwar: 0.8, ww2: 0.75, coldwar: 0.9, modern: 1.0 },
+  // Default military spending % of GDP for countries without curated data.
+  eraMilPct: { khans: 8, conquest: 6, napoleon: 6, greatwar: 4, ww2: 6, coldwar: 4, modern: 1.5 },
+
+  stability: {
+    driftPerDay: 0.02,            // fraction of the gap to target closed each day
+    warWearinessWeight: 0.35,     // target stability lost per war-weariness point
+    occupationWeight: 0.25,       // target lost per % of homeland occupied
+    unjustWarHit: 15,             // immediate hit for a war with no casus belli
+    govChangeHit: 25,             // immediate hit when changing government
+    govChangeCooldownDays: 365,
+    govTransitionDays: 120,       // income penalty period after a change
+    govTransitionIncome: 0.8,
+    rebellionThreshold: 25,       // below this, rebellions become likely
   },
 
-  // Tech: same 8 effects in every era, only the names change (data/eras.js).
-  // Price = cost + `income` seconds of your current gold income, so upgrades stay worth saving for as you grow.
-  tech: [
-    { fx: 'strength', v: 0.15, cost: 4000, income: 10, text: 'Troops fight 15% harder.' },
-    { fx: 'speed', v: 0.3, cost: 4000, income: 15, text: 'Attacks advance 30% faster.' },
-    { fx: 'gold', v: 0.25, cost: 5000, income: 20, text: '+25% gold income.' },
-    { fx: 'navy', v: 0.5, cost: 6000, income: 40, text: 'Warships 50% stronger.' },
-    { fx: 'growth', v: 0.3, cost: 9000, income: 60, text: 'Troops regrow 30% faster.' },
-    { fx: 'trade', v: 0.5, cost: 12000, income: 90, text: 'Trade routes earn 50% more.' },
-    { fx: 'strength', v: 0.25, cost: 20000, income: 150, text: 'Troops fight 25% harder.' },
-    { fx: 'speed', v: 0.4, cost: 26000, income: 200, text: 'Attacks advance 40% faster.' },
-  ],
+  military: {
+    refUpkeepPer1k: 0.05,         // $B per year per 1,000 troops before country cost factor
+    costFactorRange: [0.02, 150],
+    recruitCostYears: 0.6,        // recruiting 1k troops costs this many years of their upkeep
+    trainingDays: 45,
+    maxMobilizationPct: 0.03,     // troops cap as share of population
+    recruitBatches: [5, 25, 100], // thousands per click (scaled up for big countries in UI)
+    numbersExponent: 0.78,        // combat power ~ troops^this: numbers have diminishing returns
+    techExponent: 1.6,            // combat power ~ (1 + tech)^this: tech scales harder
+  },
 
-  // Government is a label with one small flavor bonus.
+  ships: {
+    // cost & upkeep in $B (x eraScale); build in days; attack/defense per ship
+    transport: { cost: 0.4, upkeep: 0.06, build: 120, attack: 0, defense: 1, asw: 0, capacity: 20 },
+    destroyer: { cost: 2.0, upkeep: 0.25, build: 240, attack: 3, defense: 3, asw: 3 },
+    cruiser:   { cost: 3.5, upkeep: 0.45, build: 330, attack: 6, defense: 6, asw: 1 },
+    submarine: { cost: 2.6, upkeep: 0.30, build: 300, attack: 4, defense: 2, asw: 1, raid: 1, stealth: 0.6 },
+    carrier:   { cost: 13.0, upkeep: 1.6, build: 720, attack: 10, defense: 7, asw: 2, airSupport: 1 },
+  },
+
   governments: {
-    dem: { name: 'Democracy', fx: 'gold', v: 0.1, text: '+10% gold' },
-    mon: { name: 'Monarchy', fx: 'maxTroops', v: 0.1, text: '+10% max troops' },
-    com: { name: 'Communist state', fx: 'growth', v: 0.1, text: '+10% troop growth' },
-    jun: { name: 'Military junta', fx: 'strength', v: 0.08, text: '+8% troop strength' },
-    the: { name: 'Theocracy', fx: 'defense', v: 0.15, text: '+15% defense' },
-    rep: { name: 'Republic', fx: 'trade', v: 0.15, text: '+15% trade income' },
+    // income: revenue mult | stability: base target | weariness: war-weariness gain mult
+    // tech: tech cost mult (lower = faster research) | recruit: recruiting cost mult
+    // morale: bonus front morale | unjust: penalty mult for wars without a reason
+    // ally: how willing others are to sign pacts with this government (added to acceptance score)
+    dem: { income: 1.08, stability: 68, weariness: 1.4, tech: 0.9, recruit: 1.1, morale: 0, unjust: 1.6, ally: 8 },
+    mon: { income: 1.0, stability: 64, weariness: 1.0, tech: 1.0, recruit: 1.0, morale: 3, unjust: 1.0, ally: 2 },
+    com: { income: 0.92, stability: 60, weariness: 0.7, tech: 1.0, recruit: 0.85, morale: 5, unjust: 0.8, ally: -2 },
+    jun: { income: 0.85, stability: 52, weariness: 0.6, tech: 1.15, recruit: 0.75, morale: 8, unjust: 0.6, ally: -10 },
+    the: { income: 0.9, stability: 60, weariness: 0.8, tech: 1.25, recruit: 0.9, morale: 10, unjust: 0.8, ally: -8 },
+    rep: { income: 1.0, stability: 62, weariness: 1.1, tech: 0.95, recruit: 1.0, morale: 2, unjust: 1.2, ally: 4 },
+  },
+  // Relation modifier between government types (row = them, col = you). Also drives alliance willingness.
+  govAffinity: {
+    dem: { dem: 25, mon: 5, com: -25, jun: -25, the: -20, rep: 10 },
+    mon: { dem: 5, mon: 20, com: -20, jun: 0, the: 5, rep: 0 },
+    com: { dem: -25, mon: -20, com: 30, jun: 0, the: -10, rep: 5 },
+    jun: { dem: -25, mon: 0, com: 0, jun: 15, the: 0, rep: 5 },
+    the: { dem: -20, mon: 5, com: -10, jun: 0, the: 30, rep: 0 },
+    rep: { dem: 10, mon: 0, com: 5, jun: 5, the: 0, rep: 15 },
   },
 
-  // AI difficulty. "player*" values only apply to how AIs treat the player:
-  // playerWarGap = seconds between any two AI war declarations on you, playerShare = share of troops an AI sends at you,
-  // playerRatio = how much stronger than you an AI must be before it attacks.
-  difficulty: {
-    easy: { name: 'Easy', growth: 0.85, strength: 0.9, aggression: 0.18, attackPlayer: 0.25, protectSeconds: 300, playerCapital: 2, playerGrowth: 1.4, playerStrength: 1.15,
-      acceptAlly: 0.85, acceptTrade: 0.92, acceptPeace: 0.6, techEvery: 40, minRatio: 2,
-      playerWarGap: 300, playerShare: 0.5, playerRatio: 1.5 },
-    normal: { name: 'Normal', growth: 1, strength: 1, aggression: 0.45, attackPlayer: 0.6, protectSeconds: 240, playerCapital: 1.4, playerGrowth: 1.1, playerStrength: 1.05,
-      acceptAlly: 0.6, acceptTrade: 0.75, acceptPeace: 0.4, techEvery: 25, minRatio: 1.3,
-      playerWarGap: 150, playerShare: 0.8, playerRatio: 1.2 },
-    hard: { name: 'Hard', growth: 1.15, strength: 1.1, aggression: 1, attackPlayer: 1, protectSeconds: 150, playerCapital: 1, playerGrowth: 1, playerStrength: 1,
-      acceptAlly: 0.4, acceptTrade: 0.55, acceptPeace: 0.25, techEvery: 15, minRatio: 1.1,
-      playerWarGap: 75, playerShare: 1, playerRatio: 1 },
+  diplomacy: {
+    sameBloc: 30, neighbor: -5, randomSpread: 10,
+    relationDecayPerMonth: 0.04,  // relations drift back toward their baseline
+    startReputation: 50,
+    reputationRecoveryPerMonth: 0.6,
+    breakTrade: { rep: 4, rel: 15 },
+    breakPact: { rep: 15, rel: 40 },        // cancelling an alliance/defensive pact/NAP
+    breakNapWar: { rep: 25, rel: 60 },      // declaring war through a non-aggression pact
+    refuseCallToArms: { rel: 35 },
+    embargoRelation: 30,
+    insultRelation: 25, giftRelationPerPctOfRevenue: 3,
+    // acceptance thresholds (score needed)
+    threshold: { trade: 0, nap: 15, defensive: 35, alliance: 55, peace: 0 },
+    weights: { relation: 0.6, reputation: 0.5, sharedEnemy: 15, sharedFriend: 6, tradeLink: 6, powerRatio: 12 },
+    personalityBias: {
+      agg: { trade: -5, nap: -10, defensive: 0, alliance: 5 },
+      tra: { trade: 20, nap: 10, defensive: 0, alliance: -5 },
+      iso: { trade: -10, nap: 15, defensive: -15, alliance: -25 },
+      opp: { trade: 5, nap: 0, defensive: 0, alliance: 0 },
+    },
+    proposalCooldownDays: 60,     // after a refusal
+    giftShareOfRevenue: 0.1,      // a gift costs this share of your yearly revenue
+    giftRelation: 12, giftMaxRelation: 60,
+    insultCooldownDays: 90,
+    inboxExpireDays: 30,
+    aiProposalChance: 0.06,       // monthly chance an AI country sends the player an offer
+    pactMinDays: 180,             // a pact younger than this costs double to cancel
   },
+
+  trade: {
+    valueRate: 0.003,             // yearly value per side = rate * sqrt(gdpA * gdpB)
+    capOfOwnTax: 0.12,            // one deal is worth at most this share of your own tax base
+    startFill: 0.5,               // countries start with this share of their deal slots used
+    seaMult: 0.95, landMult: 1.1, transitMult: 0.88,
+    distancePenaltyPerDay: 0.008, // sea route value lost per travel day
+    maxDistancePenalty: 0.45,
+    complementarityPerPoint: 0.03,// bonus per resource point one side has and the other lacks
+    tariffLevels: [0, 0.1, 0.25],
+    tariffRelationPenalty: 40,    // per 100% tariff, AI acceptance penalty
+    tariffVolumeLoss: 0.8,        // trade volume lost per 100% combined tariff
+    tariffCustomsShare: 0.8,      // share of the tariff you collect as customs revenue
+    tariffMonthlyRelation: 8,     // relations lost per month per 100% tariff you impose
+    maxTransitHops: 3,
+    baseDeals: 3, dealsPerLog2Gdp: 1, maxDeals: 14,
+    contestedRouteMult: 0.5,      // value kept on a route through a contested zone
+    raidLossPerSubPower: 0.015,   // share of route value lost per enemy raider attack point
+    maxRaidLoss: 0.7,
+    resourceAccessShare: 0.7,     // share of a partner's surplus you can draw on
+  },
+
+  war: {
+    battleEveryDays: 3,
+    baseProgress: 0.5,            // % of the enemy economy occupied per decisive battle before size scaling
+    defenderBonus: 1.25,          // fortifications, interior lines: every defender gets this
+    decisiveRoll: 0.2,            // log power edge (plus noise) needed for a breakthrough
+    sizeRefArea: 500000,          // km2; bigger countries take sqrt(area/ref) longer
+    baseLossRate: 0.0016,          // share of engaged troops lost per battle (scaled by power ratio)
+    terrainDefender: true,
+    supplyRegenLand: 5, supplyRegenOverseas: 3, supplyUsePerDay: 3,
+    supplyCostPer1kPerDay: 0.00012, // $B per 1k troops per day at the front (x costFactor)
+    moraleWin: 1.5, moraleLoss: 3, moraleRegen: 0.8,
+    weariness: { perDay: 0.03, perCasualtyPct: 0.6, decayPerDay: 0.05 },
+    amphibiousPenalty: 0.55,      // until a 5% beachhead exists
+    beachhead: 5,
+    occupationIncomeLoss: 0.6,    // share of occupied land's revenue lost
+    warscore: { occupation: 0.75, battles: 0.25, blockadePerDay: 0.05, maxBlockade: 15 },
+    peace: { reparations: 25, vassal: 55, annex: 75, annexOccupation: 90, cede: 40, reparationsYears: 0.5, cedeShare: 0.3 },
+    minDaysBeforeAnnex: 90,
+    conquestPayoutGdp: 0.08, conquestPayoutTreasury: 0.5,
+    aiPeaceWarscore: 40,          // AI losing by this much offers peace
+    exhaustedWeariness: 60,       // AI this war-weary accepts white peace
+    reasonlessRep: 20,
+    callAllyBaseAccept: 40,
+    casusBelliDays: 730,          // how long event-given reasons last
+    reasons: { border: true, resources: true, ideology: true, revenge: true },
+  },
+
+  // Battle strategies (names change per era; mechanics are shared)
+  strategies: {
+    blitz:     { atk: 1.35, def: 0.8,  speed: 2.0, intensity: 1.3, supply: 2.0, morale: -0.6, ownLoss: 1.1, enemyLoss: 1.2 },
+    defensive: { atk: 0.6,  def: 1.45, speed: 0.3, intensity: 0.7, supply: 0.7, morale: 0.4,  ownLoss: 0.7, enemyLoss: 1.0 },
+    attrition: { atk: 0.95, def: 1.1,  speed: 0.6, intensity: 1.0, supply: 1.0, morale: -0.2, ownLoss: 0.9, enemyLoss: 1.3 },
+    blockade:  { atk: 0.5,  def: 1.0,  speed: 0.2, intensity: 0.4, supply: 0.6, morale: 0.1,  ownLoss: 0.6, enemyLoss: 0.8, needsNavy: true },
+    guerrilla: { atk: 0.7,  def: 1.25, speed: 0.4, intensity: 0.6, supply: 0.4, morale: 0.3,  ownLoss: 0.6, enemyLoss: 1.1, roughBonus: 1.25 },
+    allout:    { atk: 1.6,  def: 0.9,  speed: 1.6, intensity: 1.8, supply: 2.5, morale: -1.2, ownLoss: 1.5, enemyLoss: 1.4 },
+  },
+  // matchup[yours][theirs] multiplies YOUR power
+  matchups: {
+    blitz:     { defensive: 0.75, attrition: 1.2, guerrilla: 0.85, allout: 1.1 },
+    defensive: { blitz: 1.25, attrition: 0.85, allout: 1.15 },
+    attrition: { defensive: 1.2, guerrilla: 1.1, blitz: 0.85 },
+    guerrilla: { blitz: 1.25, allout: 1.2, attrition: 0.85 },
+    allout:    { attrition: 1.15, defensive: 0.9, guerrilla: 0.85 },
+    blockade:  {},
+  },
+  terrain: { plains: 1.0, forest: 1.15, mountains: 1.4, desert: 1.1, jungle: 1.3, arctic: 1.25, mixed: 1.1 },
+  roughTerrain: ['forest', 'mountains', 'jungle', 'arctic'],
+  desertSupplyUse: 1.3,
+
+  navy: {
+    battleLossRate: 0.06,         // share of power-equivalent ships lost per day of battle
+    controlRatio: 1.5,            // power needed over hostile power to control a zone
+    blockadeIncomeLoss: 0.15,     // revenue lost when every home zone is enemy-controlled
+    blockadeSupplyRegen: 0.4,     // overseas supply regen kept under blockade
+    transportCapacity: 20,        // thousand troops per transport
+    portRequired: true,           // ships are built in, and return to, zones next to an owned (unoccupied) coastal region
+    subControlWeight: 0.3,
+    subDetectMax: 0.25,           // at best, escorts find this share of submarines in a zone each day
+    subHuntRate: 0.5,             // anti-sub attacks are this effective once a submarine is found        // submarines barely count for holding a zone
+    homeWaterDefense: 1.15,       // defense bonus in your own port zones (coastal batteries)
+    retreatRatio: 0.4,            // patrol fleets withdraw when their side has less than this share of the enemy's power
+    raidScale: 20,                // raid power that takes ~63% of a route's value (before escorts)
+    raidMax: 0.6,                 // most a single zone's raiders can take from a route
+    escortWeight: 2,              // anti-sub power of escorts counts this much against raiders
+    cutRoute: 0.1,                // value a sea route keeps when it runs through enemy-held waters
+    blockadeWarscoreShare: 0.4,   // share of the enemy leader's ports you must hold to earn blockade warscore
+    blockadeStrategyShare: 0.3,   // share of enemy ports held for the Naval Blockade strategy to bite
+    carrierLandingBonus: 0.15,    // landing bonus per carrier group off the beaches
+    slotsPerGdpShare: 120,        // shipyard slots = 1 + coastal share of world GDP x this
+    maxSlots: 10, maxQueue: 12,
+    carrierTech: 'N2',            // tech needed to build capital ships (carriers)
+    aiThinkDays: 7, aiBuildDays: 60,
+  },
+
+  tech: {
+    sizeRefShare: 0.005,          // country GDP share of world at which cost mult = 1
+    sizeExponent: 0.8, sizeMultRange: [0.02, 40], // cost grows a bit slower than the economy: big states research cheaper per $ of income
+    tierCost: [12, 26, 45, 75],     // base $B per tier at modern scale (x eraScale x size mult x government)
+    airPerLevel: 0.07,            // power bonus per level of air superiority
+    reconTerrainCut: 0.25,        // share of enemy terrain bonus removed per recon level (max 2)
+    droneCounterCut: 0.75,        // share of enemy drone bonus negated by counter-drone
+    researchDays: [60, 120, 180, 270], // days to research a tier (x government tech multiplier)
+    perTechGeneral: 0.035,        // every tech adds this to the general land tech multiplier (war.js techMult)
+    diffusionDiscount: 0.3,       // cost cut when the whole world already knows a tech (scaled by GDP share that has it)
+    cancelRefund: 0.5,            // share of the price returned when a project is cancelled
+    warDamageCap: 0.25,           // most tax income strategic bombing + grid attacks can take
+    aiResearchEveryDays: 30,
+    aiReserveYears: 0.15,         // AI keeps this much revenue before buying tech
+  },
+
+  // Shared tech mechanics. Names and flavour come from data/eras.js per era.
+  // Effects: landAtk/landDef (added to land tech multiplier), supplyEff (less supply use), speed (advance),
+  // enemyLoss/ownLoss (casualty mults), morale, recruitCost, income, tradeIncome, shipCost, shipBuild,
+  // navalAtk/navalDef, asw, subRaid, subAtk, carrierAtk, carrierSupport, landingCut, transportCap,
+  // recon (reveals enemy strategy, cuts their terrain bonus), air (superiority level), bombing,
+  // stratBombing (enemy revenue cut in war), droneAtk, counterDrone, cyberDef, cyberAtk (enemy supply), gridWar (enemy revenue)
+  techTree: {
+    L1: { branch: 'land', tier: 1, req: [], fx: { landAtk: 0.05, landDef: 0.05 } },
+    L2: { branch: 'land', tier: 2, req: ['L1'], fx: { supplyEff: 0.15, speed: 0.1 } },
+    L3: { branch: 'land', tier: 2, req: ['L1'], fx: { landAtk: 0.12, blitz: 0.1 } },
+    L4: { branch: 'land', tier: 3, req: ['L2'], fx: { enemyLoss: 0.15 } },
+    L5: { branch: 'land', tier: 3, req: ['L3'], fx: { ownLoss: -0.15 } },
+    L6: { branch: 'land', tier: 4, req: ['L4', 'L5'], fx: { landAtk: 0.1, landDef: 0.1, morale: 5 } },
+    L7: { branch: 'land', tier: 2, req: ['L1'], fx: { recruitCost: -0.2, income: 0.02 } },
+    N1: { branch: 'naval', tier: 1, req: [], fx: { shipCost: -0.15, shipBuild: -0.2, tradeIncome: 0.05 } },
+    N2: { branch: 'naval', tier: 2, req: ['N1'], fx: { navalAtk: 0.15 } },
+    N3: { branch: 'naval', tier: 2, req: ['N1'], fx: { asw: 0.3 } },
+    N4: { branch: 'naval', tier: 3, req: ['N3'], fx: { subRaid: 0.4, subAtk: 0.2 } },
+    N5: { branch: 'naval', tier: 3, req: ['N2'], fx: { navalDef: 0.2 } },
+    N6: { branch: 'naval', tier: 4, req: ['N2', 'N5'], fx: { carrierAtk: 0.3, carrierSupport: 1 } },
+    N7: { branch: 'naval', tier: 2, req: ['N1'], fx: { landingCut: 0.5, transportCap: 0.3 } },
+    A1: { branch: 'air', tier: 1, req: [], fx: { recon: 1 } },
+    A2: { branch: 'air', tier: 2, req: ['A1'], fx: { air: 1 } },
+    A3: { branch: 'air', tier: 3, req: ['A2'], fx: { bombing: 0.12 } },
+    A4: { branch: 'air', tier: 3, req: ['A2'], fx: { air: 2 } },
+    A5: { branch: 'air', tier: 4, req: ['A3', 'A4'], fx: { stratBombing: 0.1 } },
+    A6: { branch: 'air', tier: 4, req: ['A4'], fx: { air: 2 } },
+    D1: { branch: 'cyber', tier: 1, req: [], fx: { recon: 1 } },
+    D2: { branch: 'cyber', tier: 2, req: ['D1'], fx: { droneAtk: 0.1 } },
+    D3: { branch: 'cyber', tier: 4, req: ['D2'], fx: { droneAtk: 0.2 } },
+    D4: { branch: 'cyber', tier: 2, req: ['D1'], fx: { counterDrone: 1 } },
+    C1: { branch: 'cyber', tier: 1, req: [], fx: { cyberDef: 1, tradeIncome: 0.03 } },
+    C2: { branch: 'cyber', tier: 3, req: ['C1'], fx: { cyberAtk: 0.1 } },
+    C3: { branch: 'cyber', tier: 4, req: ['C2'], fx: { gridWar: 0.05, cyberAtk: 0.05 } },
+  },
+
+  colonize: {
+    costPerKkm2: 0.02,            // $B per 1,000 km2 (x eraScale)
+    days: 120,
+    nativeResistance: 0.25,       // chance the attempt fails and must be retried
+    startIntegration: 0.15,
+  },
+
+  map: { minZoom: 1, maxZoom: 18, labelMinPx: 9 },
+
+  // ------------------------------------------------------------------ AI personalities (js/ai.js)
   ai: {
-    thinkSeconds: 2,
-    attackAt: 0.45,                  // AIs attack once troops reach this share of max
-    sendShare: [0.2, 0.4],           // and send this share
-    globalPeaceSeconds: 90,          // no AI starts a war with anyone for the first 90 seconds
-    warChance: 0.07,                 // per think, times difficulty aggression and the AI's own temper
-    navalSearchEvery: 15, navalRange: 140,
-    diplomacyEvery: 25,
-    proposeToPlayerEvery: 45,
-    maxAlliances: 2,
-    maxTradeRoutes: 4,               // AI-to-AI routes per AI (keeps the seas readable)
-    coalitionShare: 0.1,             // once you hold this share of the world, AIs near you ally against you...
-    coalitionJoin: 0.03,             // ...and an ally of your enemy may join the war (chance per think, times your share x 3)
+    thinkDays: 30,                // each AI country reconsiders wars, pacts, trade and its army this often
+    warChance: { agg: 0.12, opp: 0.06, tra: 0.01, iso: 0.005 },   // chance per think to start a war when a target qualifies
+    minRatio: { agg: 1.6, opp: 1.4, tra: 2.5, iso: 3 },          // own side strength needed over the target's side
+    unjustChance: { agg: 0.08, opp: 0.03, tra: 0, iso: 0 },        // share of their wars started without a reason
+    eraAggression: { khans: 1.4, conquest: 1.2, napoleon: 1.1, greatwar: 1, ww2: 1, coldwar: 0.35, modern: 0.25 },
+    maxAiWars: 6,                 // AI-started wars running at once, world-wide
+    restYears: 2,                 // after a war ends, wait this long before starting another
+    minStability: 35, maxWeariness: 25,
+    pactChance: { agg: 0.06, opp: 0.08, tra: 0.1, iso: 0.1 },
+    tradeChance: { agg: 0.3, opp: 0.4, tra: 0.8, iso: 0.15 },
+    colonizeChance: { agg: 0.3, opp: 0.2, tra: 0.3, iso: 0.05 },
+    maxAlliances: 3,
+    maxPacts: 5,                  // AI stops signing new treaties past this many (bloc treaties included)
+    warArmyBoost: 1.25,           // AI wants this much more army than at the start while at war
+    recruitReserveYears: 0.1,
   },
-  aiCountOptions: [10, 20, 40, 0],   // 0 = every country on the map
-  defaultAiCount: 20,
+
+  // ------------------------------------------------------------------ events (js/events.js)
+  events: {
+    // monthly chance per country, before conditions scale it
+    coup: 0.08,                   // x (30 - stability) / 30, only below 30 stability
+    famine: 0.004, famineShortageMult: 4,
+    tradeBoom: 0.006,
+    borderIncident: 0.006,
+    rebellion: 0.04,              // x unrest, only below 25 stability or with restless conquered land
+    breakthrough: 0.012,
+    scandal: 0.006,
+    boom: 0.004,
+    incidentCbDays: 730,
+    playerMult: 5,                // the player's country sees events this much more often (keeps a game lively)
+  },
+
+  // ------------------------------------------------------------------ victory (js/save.js)
+  victory: {
+    gdpShare: 0.35,               // share of world GDP ...
+    landShare: 0.35,              // ... or of all land
+    minGain: 0.08,                // the goal is at least this far above where you started
+    holdDays: 180,                // and must be held this long
+    autosaveDays: 180,
+  },
 };
