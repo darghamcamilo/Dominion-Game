@@ -484,14 +484,14 @@ const UI = {
     const list = Save.list(), inGame = Main.mode === 'game';
     const when = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
     const rows = list.map((m) => `<div class="sv-row ${m.id === Save.AUTO ? 'auto' : ''}">
-        <span class="swatch" style="background:${m.color}"></span>
-        <div class="sv-main">${this.svEdit === m.id ? `<input id="sv-name" data-id="${m.id}" value="${U.esc(m.name)}" maxlength="40">` : `<b>${U.esc(m.name)}</b>`}
+        <span class="swatch" style="background:${Save.color(m.color)}"></span>
+        <div class="sv-main">${this.svEdit === m.id ? `<input id="sv-name" data-id="${U.esc(m.id)}" value="${U.esc(m.name)}" maxlength="40">` : `<b>${U.esc(m.name)}</b>`}
           <small>${m.id === Save.AUTO ? Icons.svg('restart', 12) + ' ' : ''}${U.esc(m.eraName)} · ${U.esc(m.country)} · ${when(m.savedAt)}</small></div>
-        <span class="sv-world" data-tip="World control">${Icons.svg('globe', 15)}${m.world}%</span>
-        <button class="ibtn sm good" data-act="sv-load" data-arg="${m.id}" data-tip="Load">${Icons.svg('play', 18)}</button>
-        <button class="ibtn sm" data-act="sv-ren" data-arg="${m.id}" data-tip="Rename">${Icons.svg('pencil', 17)}</button>
-        <button class="ibtn sm" data-act="sv-exp" data-arg="${m.id}" data-tip="Export">${Icons.svg('download', 17)}</button>
-        <button class="ibtn sm ${this.svConfirm === m.id ? 'bad' : ''}" data-act="sv-del" data-arg="${m.id}" data-tip="${this.svConfirm === m.id ? 'Tap again to delete' : 'Delete'}">${Icons.svg(this.svConfirm === m.id ? 'check' : 'trash', 17)}</button>
+        <span class="sv-world" data-tip="World control">${Icons.svg('globe', 15)}${Save.num(m.world, 0)}%</span>
+        <button class="ibtn sm good" data-act="sv-load" data-arg="${U.esc(m.id)}" data-tip="Load">${Icons.svg('play', 18)}</button>
+        <button class="ibtn sm" data-act="sv-ren" data-arg="${U.esc(m.id)}" data-tip="Rename">${Icons.svg('pencil', 17)}</button>
+        <button class="ibtn sm" data-act="sv-exp" data-arg="${U.esc(m.id)}" data-tip="Export">${Icons.svg('download', 17)}</button>
+        <button class="ibtn sm ${this.svConfirm === m.id ? 'bad' : ''}" data-act="sv-del" data-arg="${U.esc(m.id)}" data-tip="${this.svConfirm === m.id ? 'Tap again to delete' : 'Delete'}">${Icons.svg(this.svConfirm === m.id ? 'check' : 'trash', 17)}</button>
       </div>`).join('');
     this.modal(`<div class="saves"><div class="sv-h">${Icons.svg('folder', 22)}<span></span>
         ${inGame ? `<button class="ibtn sm good" data-act="sv-new" data-tip="Save now">${Icons.svg('save', 18)}</button>` : ''}
