@@ -256,3 +256,14 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 #warbar .enemy { display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; border-radius: 10px; background: var(--paper2); }
 #techpanel .tsec { display: flex; justify-content: center; padding: 8px 0 2px; color: var(--bad); border-top: 1px solid var(--line); margin-top: 6px; }
 .tech .ticon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #cf4538; color: #fff; flex: none; }
+
+/* ---------------------------------------------------------------- control % and Annex */
+.rb .ring { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); transform: rotate(-90deg); pointer-events: none; }
+.rb .ring circle { fill: none; stroke: #ffcd3c; stroke-width: 4; stroke-linecap: round; }
+.rb.locked { background: #8b919a; color: #e4e6ea; }
+.rb.ready { animation: rbin .16s ease-out both, pulse 1s ease-in-out infinite; box-shadow: 0 0 0 4px rgba(255,205,60,.9), 0 4px 12px rgba(0,0,0,.35); }
+.rb .lk { position: absolute; right: -2px; bottom: -2px; width: 20px; height: 20px; border-radius: 50%; background: #2c3038; display: grid; place-items: center; }
+.rb .lk .ico { width: 11px; height: 11px; }
+#warbar .ctl { font-size: 13px; margin: 0 3px 0 4px; }
+#warbar .ann { width: 26px; height: 26px; border-radius: 50%; border: 0; background: #e0a100; color: #fff; display: grid; place-items: center; cursor: pointer; margin-left: 3px; animation: pulse 1s ease-in-out infinite; }
+#warbar .ann .ico { width: 15px; height: 15px; }

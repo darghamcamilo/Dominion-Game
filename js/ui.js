@@ -95,7 +95,7 @@ const UI = {
     if (this.panels.tech && (S.ticks % 5 === 0 || this.techDirty)) this.renderTech();
     this.renderWar();
     this.renderBubbles();
-    if (this.menu && this.menu.sub === 'methods' && S.ticks % 5 === 0) this.renderRadial();
+    if (this.menu && S.ticks % 5 === 0 && (this.menu.sub === 'methods' || (this.menu.o > 0 && G.rel(S.player, this.menu.o).war))) this.renderRadial();
     if (this.tagFor) this.renderTag();
     if (this.pop && (S.ticks % 5 === 0 || this.popDirty)) this.renderPop();
     if (S.gameOver && !this.overShown) this.showGameOver();
@@ -105,8 +105,9 @@ const UI = {
     if (!ws) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
     const p = ws ? ws.mine / Math.max(1, ws.mine + ws.theirs) : 1;
-    const dots = ws.enemies.slice(0, 4).map((e) => { const w = S.wars && S.wars[e], ms = w ? w.methods : [];
-      return `<span class="enemy"><span class="swatch" style="background:${S.C[e].color}"></span>${ms.map((m) => Icons.svg(this.methodIcon(m), 13)).join('')}</span>`; }).join('');
+    const dots = ws.enemies.slice(0, 4).map((e) => { const w = S.wars && S.wars[e], ms = w ? w.methods : [], cv = G.control(e);
+      const ann = G.canAnnex(S.player, e) ? `<button class="ann" data-act="wb-annex" data-arg="${e}" data-tip="Annex ${U.esc(S.C[e].name)}">${Icons.svg('crown', 15)}</button>` : '';
+      return `<span class="enemy" data-tip="${U.esc(S.C[e].name)}"><span class="swatch" style="background:${S.C[e].color}"></span><b class="ctl">${Math.floor(cv * 100)}%</b>${ms.map((m) => Icons.svg(this.methodIcon(m), 13)).join('')}${ann}</span>`; }).join('');
     const take = '';
     el.innerHTML = `<span class="swatch" style="background:${this.P.color}"></span><b>${U.num(ws ? ws.mine : this.P.troops)}</b>
       <div class="wb-bar"><i style="width:${(p * 100).toFixed(1)}%"></i></div><b>${U.num(ws ? ws.theirs : 0)}</b>${dots}${take}`;
@@ -158,9 +159,9 @@ const UI = {
   },
   // Build toolbar placement: tap a building icon, then tap your land.
   place(hit, x, y) {
-    const type = this.placing, P = this.S.player;
-    if (hit.cell < 0) return;
-    const r = type === 'warship' ? G.placeWarship(P, hit.cell) : G.build(P, type, hit.cell);
+    const type = this.placing, P = this.S.player, cell = hit.ground != null ? hit.ground : hit.cell;
+    if (cell < 0) return;
+    const r = type === 'warship' ? G.placeWarship(P, cell) : G.build(P, type, cell);
     if (r.ok) { this.setPlacing(null); if (r.ship) this.selShip = r.ship; this.update(); return; }
     this.ping(x, y, { own: 'flag', sea: 'anchor', near: type === 'warship' ? 'ship' : type, gold: 'coin', port: 'anchor', water: 'anchor', max: 'ship' }[r.code] || 'close');
   },
@@ -314,7 +315,10 @@ const UI = {
     if (t.type === 'own') { b('r-build', 'hammer', 'Build', 'gold'); b('r-auto', 'bolt', 'Auto attack', this.P.autoAttack ? 'good active' : 'good'); b('r-tech', 'flask', 'Tech', 'gold'); return out; }
     const o = t.o, r = G.rel(S.player, o);
     if (r.war) {
+      const cv = G.control(o), full = G.canAnnex(S.player, o);
       b('r-methods', 'swords', 'Attack methods', t.sub === 'methods' ? 'bad active' : 'bad');
+      b('r-annex', 'crown', full ? 'Annex' : 'Annex · ' + Math.floor(cv * 100) + '%', full ? 'gold ready' : 'gold locked', o);
+      out[out.length - 1].extra = `<svg class="ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" pathLength="100" stroke-dasharray="${(cv * 100).toFixed(1)} 100"/></svg>` + (full ? '' : `<i class="lk">${Icons.svg('lock', 11)}</i>`);
       b('r-peace', 'whiteflag', 'Ask for peace', 'good');
       return out;
     }
@@ -340,10 +344,11 @@ const UI = {
     if (t.type === 'country' && !(this.S.C[t.o] && this.S.C[t.o].alive)) { this.closeRadial(); return; }
     const btns = this.radialButtons(t), n = btns.length, R = n <= 1 ? 54 : n <= 3 ? 58 : 66, arg = t.type === 'country' ? t.o : t.cell;
     const center = t.type === 'country' ? `style="background:${this.S.C[t.o].color}"` : '';
-    U.byId('radial').innerHTML = `<button class="center" ${center} data-act="r-close" data-tip="Close">${Icons.svg('close', 14)}</button>` + btns.map((b, k) => {
+    const html = `<button class="center" ${center} data-act="r-close" data-tip="Close">${Icons.svg('close', 14)}</button>` + btns.map((b, k) => {
       const a = -Math.PI / 2 + (k * 2 * Math.PI) / n;
-      return `<button class="rb ${b.cls}" style="left:${Math.round(Math.cos(a) * R)}px;top:${Math.round(Math.sin(a) * R)}px" data-act="${b.act}" data-arg="${b.arg != null ? b.arg : arg}" data-tip="${b.tip}">${Icons.svg(b.icon, 26)}</button>`;
+      return `<button class="rb ${b.cls}" style="left:${Math.round(Math.cos(a) * R)}px;top:${Math.round(Math.sin(a) * R)}px" data-act="${b.act}" data-arg="${b.arg != null ? b.arg : arg}" data-tip="${b.tip}">${Icons.svg(b.icon, 26)}${b.extra || ''}</button>`;
     }).join('') + (t.type === 'country' && t.sub === 'methods' ? this.methodRow(t.o, R) : '');
+    const el = U.byId('radial'); if (el.innerHTML !== html && el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } // unchanged refreshes keep the buttons still
   },
   // Second icon row: the attack methods. Active = gold ring, locked = grey with a lock, cyber shows its cooldown.
   methodIcon(m) { const w = G.E.wartech; return m === 'ground' ? G.E.unitArt : m === 'naval' ? 'ship' : w[m][1]; },
@@ -353,11 +358,11 @@ const UI = {
     return `<div class="mrow" style="top:${-R - 92}px;left:${-((n - 1) * gap) / 2 - 27}px">` + G.METHODS.map((m) => {
       const ready = G.methodReady(P, m), on = G.methodOn(o, m);
       const need = { tech: 'Unlock in Tech', airbase: 'Needs an airbase', port: 'Needs a port', warship: 'Needs a warship', cooldown: 'Recharging' }[ready.need] || '';
-      const cd = m === 'cyber' && ready.need === 'cooldown' ? Math.ceil(G.warOf(P).cyberReady - this.S.time) + 's' : '';
+      const cd = m === 'cyber' && ready.need === 'cooldown' ? Math.ceil((this.S.C[P].cyberReady || 0) - this.S.time) + 's' : '';
       return `<button class="mb ${on ? 'on' : ''} ${ready.ok ? '' : 'locked'}" data-act="r-method" data-arg="${o}:${m}" data-tip="${U.esc(this.methodName(m))}${need ? ' · ' + need : ''}">${Icons.svg(this.methodIcon(m), 24)}${!ready.ok && ready.need !== 'cooldown' ? `<i class="lk">${Icons.svg('lock', 11)}</i>` : ''}${cd ? `<i class="cd">${cd}</i>` : ''}</button>`;
     }).join('') + '</div>';
   },
-  closeRadial() { this.menu = null; this.menuFor = 0; this.confirmFor = 0; U.byId('radial').classList.add('hidden'); },
+  closeRadial() { this.menu = null; this.menuFor = 0; this.confirmFor = 0; const el = U.byId('radial'); el.classList.add('hidden'); el.dataset.html = ''; },
   canAsk(o, kind) {
     const k = o + ':' + kind, t = this.askCd[k] || 0;
     if (this.S.time < t) return false;
@@ -394,12 +399,12 @@ const UI = {
     this.on('r-warok', (o) => { o = +o; G.cancelAlliance(P(), o); G.declareWar(P(), o); this.confirmFor = 0; if (this.menu) { this.menu.sub = 'methods'; this.radialAt = 0; this.renderRadial(); } });
     this.on('r-unally', (o) => { G.cancelAlliance(P(), +o); done(); });
     this.on('r-untrade', (o) => { G.cancelTrade(P(), +o); done(); });
-    this.on('r-attack', (o) => {
-      o = +o; let cell = this.menuCell;
-      if (cell < 0 || this.S.owner[cell] !== o) cell = this.S.C[o].capital;
-      const [x, y] = MapView.cellScreen(cell);
-      this.closeRadial(); this.attack(cell, x, y); this.update();
+    this.on('r-annex', (o) => {
+      o = +o;
+      if (!G.canAnnex(P(), o)) { const el = document.querySelector('#radial [data-act=r-annex]'), bb = el && el.getBoundingClientRect(); if (bb) this.ping(bb.left + bb.width / 2, bb.top, 'lock'); return; }
+      G.annexWar(P(), o); Sound.play('capture'); this.closeRadial(); this.update();
     });
+    this.on('wb-annex', (o) => { if (G.annexWar(P(), +o).ok) Sound.play('capture'); this.update(); });
     this.on('r-methods', (o) => { if (!this.menu) return; this.menu.sub = this.menu.sub === 'methods' ? null : 'methods'; this.renderRadial(); });
     this.on('r-method', (arg) => {
       const [o, m] = arg.split(':'), oi = +o, on = G.methodOn(oi, m);

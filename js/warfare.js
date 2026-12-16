@@ -5,6 +5,8 @@
 //   cyber   - one shot: the enemy's buildings, trade routes and troop growth stop for a short time
 //   naval   - your free warships sail to their coast, shell troops and buildings and seize their ports
 // Air, drones and cyber are one-time unlocks in the Tech panel; naval needs a port and a warship, battleship tech doubles it.
+// Control: while at war with you, each enemy has a control % (land taken plus its cities, ports, factories and capital).
+// At 100% the Annex icon takes the whole country; that is the only way to take one short of grinding every tile.
 Object.assign(G, {
   METHODS: ['ground', 'air', 'drones', 'cyber', 'naval'],
   warOf(o) {
@@ -28,7 +30,7 @@ Object.assign(G, {
     if (m === 'ground') return { ok: true };
     if (m === 'air') return !this.warTech(c, 'air') ? { ok: false, need: 'tech' } : !this.owned(i, 'airbase').length ? { ok: false, need: 'airbase' } : { ok: true };
     if (m === 'drones') return this.warTech(c, 'drones') ? { ok: true } : { ok: false, need: 'tech' };
-    if (m === 'cyber') return !this.warTech(c, 'cyber') ? { ok: false, need: 'tech' } : this.S.time < this.warOf(i).cyberReady ? { ok: false, need: 'cooldown' } : { ok: true };
+    if (m === 'cyber') return !this.warTech(c, 'cyber') ? { ok: false, need: 'tech' } : this.S.time < (c.cyberReady || 0) ? { ok: false, need: 'cooldown' } : { ok: true };
     if (m === 'naval') return !this.owned(i, 'port').length ? { ok: false, need: 'port' } : !this.S.ships.some((s) => s.kind === 'war' && s.owner === i) ? { ok: false, need: 'warship' } : { ok: true };
     return { ok: false };
   },
@@ -60,7 +62,8 @@ Object.assign(G, {
       if (S.owner[w.target] !== o) w.target = this.nearestCell(w.target, (c) => S.owner[c] === o, 40) >= 0 ? this.nearestCell(w.target, (c) => S.owner[c] === o, 40) : T.capital;
       if (w.methods.includes('ground') && S.ticks % 10 === 5) {
         const live = S.attacks.find((x) => x.from === P && x.to === o && !x.dead && x.takeover);
-        if ((!live || live.troops < me.troops * 0.1) && me.troops > this.maxTroops(me) * 0.2) this.pushGround(P, o);
+        // refeed only when the push is nearly spent, and never below the home reserve (an empty homeland gets overrun)
+        if ((!live || live.troops < me.troops * 0.05) && me.troops > this.maxTroops(me) * CONFIG.war.groundReserve) this.pushGround(P, o);
       }
       if (w.methods.includes('air') && S.time >= w.nextAir) {
         w.nextAir = S.time + W.air.every;
@@ -144,7 +147,7 @@ Object.assign(G, {
     for (const b of S.buildings) if (b.owner === o) b.off = until;
     for (const r of S.routes) if (r.a === o || r.b === o) r.broken = Math.max(r.broken || 0, until);
     T.cyberUntil = until; S.bver++;
-    this.warOf(i).cyberReady = S.time + C.cooldown;
+    me.cyberReady = S.time + C.cooldown;
     this.event('glitch', o, 'war', { until, owner: o });
     return { ok: true };
   },
@@ -195,5 +198,53 @@ Object.assign(G, {
       const c = (cj + dj) * g.cols + ci + di;
       if (c >= 0 && c < g.N && S.owner[c] === o) this.setOwner(c, i);
     }
+  },
+
+  // ---------------------------------------------------------------- control % (player's wars only)
+  // Snapshot of what the enemy held when the war began; control counts how much of that you now own.
+  ctrlStart(o) {
+    const S = this.S, Wt = CONFIG.control.weights; S.ctrl = S.ctrl || {};
+    const old = S.ctrl[o], carry = old ? old.v : 0;
+    const bld = [];
+    for (const b of S.buildings) if (b.owner === o) bld.push([b.cell, b.capital ? Wt.capital : Wt[b.type] || 1]);
+    if (!bld.some((x) => x[0] === S.C[o].capital)) bld.push([S.C[o].capital, Wt.capital]);
+    S.ctrl[o] = { tiles0: Math.max(1, S.C[o].tiles), taken: 0, bld, wTot: bld.reduce((t, x) => t + x[1], 0), carry, v: carry, live: true };
+  },
+  ctrlEnd(o) { const k = this.S.ctrl && this.S.ctrl[o]; if (k) k.live = false; },
+  // Called from setOwner: land moving between you and an enemy you are fighting.
+  ctrlTile(old, o) {
+    const S = this.S, P = S.player;
+    if (o === P && S.ctrl[old] && S.ctrl[old].live) S.ctrl[old].taken++;
+    else if (old === P && S.ctrl[o] && S.ctrl[o].live) S.ctrl[o].taken = Math.max(0, S.ctrl[o].taken - 1);
+  },
+  ctrlCalc(o) {
+    const S = this.S, k = S.ctrl[o], C = CONFIG.control, P = S.player;
+    const land = Math.min(1, k.taken / (k.tiles0 * C.landGoal));
+    let got = 0; for (const [cell, w] of k.bld) if (S.owner[cell] === P) got += w;
+    const bld = k.wTot ? got / k.wTot : land;
+    const raw = C.landWeight * land + (1 - C.landWeight) * bld;
+    return Math.min(1, k.carry + (1 - k.carry) * raw);
+  },
+  ctrlTick(dt) {
+    const S = this.S; S.ctrl = S.ctrl || {};
+    for (const e of this.atWar(S.player)) if (!S.ctrl[e] || !S.ctrl[e].live) this.ctrlStart(e); // wars from older saves
+    for (const key of Object.keys(S.ctrl)) {
+      const o = +key, k = S.ctrl[key], T = S.C[o];
+      if (!T || !T.alive) { delete S.ctrl[key]; continue; }
+      if (k.live && !this.rel(S.player, o).war) k.live = false;
+      if (k.live) k.v = this.ctrlCalc(o);
+      else { k.v = Math.max(0, k.v - CONFIG.control.decay * dt); if (k.v <= 0) delete S.ctrl[key]; }
+    }
+  },
+  control(o) { const k = this.S.ctrl && this.S.ctrl[o]; return k ? k.v : 0; },
+  canAnnex(i, o) { return this.isPlayer(i) && this.rel(i, o).war && this.S.C[o] && this.S.C[o].alive && this.control(o) >= 0.999; },
+  // Annex: the whole country flips to you (flag flip), plus a gold bonus.
+  annexWar(i, o) {
+    if (!this.canAnnex(i, o)) return { ok: false };
+    const S = this.S, L = S.C[o], W = S.C[i], bonus = Math.round(CONFIG.control.annexBonus + L.gold + W.goldRate * CONFIG.control.annexSeconds);
+    W.gold += bonus;
+    this.event('gold', -1, null, { cell: S.owner[L.capital] === o ? L.capital : L.label.c, amount: bonus });
+    this.annex(o, i);
+    return { ok: true, bonus };
   },
 });

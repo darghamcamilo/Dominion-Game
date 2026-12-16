@@ -79,6 +79,14 @@ const CONFIG = {
   // Taking a capital annexes the whole country. Countries cut down to a scrap (mergeTiles or mergeShare of their start) are annexed too.
   // Conquest bonus = eliminationBonus + their gold + bonusSeconds of your income.
   conquest: { eliminationBonus: 3000, bonusSeconds: 20, mergeTiles: 12, mergeShare: 0.03 },
+  // Control % of an enemy at war with you. Cities and the capital count most. 100% unlocks Annex.
+  control: {
+    weights: { capital: 30, city: 12, port: 5, factory: 5, airbase: 3, defense: 2 },
+    landWeight: 0.3,     // 30% of control is land, 70% is the buildings it had when the war began
+    landGoal: 0.5,       // taking half its land counts as full land control
+    decay: 0.01,         // after peace control fades by 1 point per second
+    annexBonus: 5000, annexSeconds: 30,
+  },
 
   // Buildings. Effects are per level and stack; each city/factory bonus is capped at +150%.
   buildings: {
@@ -94,7 +102,7 @@ const CONFIG = {
 
   // War methods (Step 8). Unlock price = unlock + unlockIncome seconds of your gold income.
   war: {
-    unlock: { air: 8000, drones: 6000, cyber: 10000, naval: 9000 }, unlockIncome: 30,
+    unlock: { air: 8000, drones: 6000, cyber: 10000, naval: 9000 }, unlockIncome: 30, groundReserve: 0.45,
     air: { every: 6, cost: 500, killShare: 0.04, buildingDmg: 35, radius: 7, soften: 0.5, softenSec: 20, speed: 6 },
     drones: { every: 3, cost: 150, swarm: 8, killShare: 0.012, techEdge: 0.3, buildingDmg: 15, radius: 4, speed: 4 },
     cyber: { cost: 2000, duration: 25, cooldown: 60 },

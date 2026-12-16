@@ -225,6 +225,7 @@ const MapView = {
       if (near >= 0) { hit.cell = near; hit.kind = 'land'; } else { hit.cell = raw; hit.kind = 'water'; }
     }
     if (hit.kind === 'land') hit.owner = S.owner[hit.cell];
+    hit.ground = hit.cell; hit.groundKind = hit.kind; // the tile under the pointer, before snapping to a building or ship (used when placing)
     if (hit.building) { hit.kind = 'building'; hit.cell = hit.building.cell; hit.owner = S.owner[hit.cell]; }
     if (hit.ship) hit.kind = 'ship';
     return hit;
@@ -531,10 +532,27 @@ const MapView = {
       const fs = U.clamp(ext * 0.16, 0, 26);
       const [cx, cy] = this.cellScreen(c.capital);
       if (fs >= 6 || c.i === S.player) this.star(ctx, cx, cy, c.i === S.player ? 6 : 4, c.i === S.player ? '#ffcd3c' : '#fff', T.outline);
+      const k = S.ctrl && S.ctrl[c.i];
+      if (k && k.v > 0.001) this.ctrlRing(ctx, x, y - (fs >= 9 ? fs * 0.95 + 14 : 0), k.v, k.live);
       if (fs < 9 || x < -100 || x > this.w + 100 || y < -40 || y > this.h + 40) continue;
       this.text(ctx, c.name, x, y - fs * 0.15, fs, T.label, T.halo, c.i === S.player ? 700 : 600);
       this.text(ctx, U.num(c.troops), x, y + fs * 0.85, Math.max(9, fs * 0.62), T.label, T.halo, 500);
     }
+  },
+  // Control % ring above an enemy: gold arc, full and pulsing at 100% (Annex ready); grey while it fades after peace.
+  ctrlRing(ctx, x, y, v, live) {
+    const r = 11, full = live && v >= 0.999, t = performance.now() / 1000;
+    ctx.save();
+    ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(30,34,40,.35)'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+    ctx.strokeStyle = !live ? '#8b919a' : '#e0a100'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + v * Math.PI * 2); ctx.stroke();
+    if (full) {
+      ctx.fillStyle = '#e0a100'; ctx.beginPath(); ctx.arc(x, y, r - 3 + Math.sin(t * 6) * 1.2, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); // tiny crown
+      ctx.moveTo(x - 5, y + 3); ctx.lineTo(x - 5, y - 3); ctx.lineTo(x - 2.5, y); ctx.lineTo(x, y - 4); ctx.lineTo(x + 2.5, y); ctx.lineTo(x + 5, y - 3); ctx.lineTo(x + 5, y + 3); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
   },
   text(ctx, s, x, y, size, fill, halo, weight) {
     ctx.font = `${weight || 600} ${size}px Fredoka, system-ui, sans-serif`;

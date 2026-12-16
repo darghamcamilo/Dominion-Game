@@ -121,7 +121,7 @@ const G = {
     this.S = {
       C, owner, D, diffId: opt.difficulty || 'easy', time: 0, ticks: 0, speed: 1, paused: false, player: 1,
       rel: new Map(), attacks: [], ships: [], routes: [], proposals: [], nextProposal: 1, share: 0.3, gameOver: null,
-      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, wars: {}, strikes: [], soft: [],
+      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, wars: {}, strikes: [], soft: [], ctrl: {},
     };
     for (let c = 0; c < g.N; c++) { const o = owner[c]; if (o > 0) this.gain(C[o], c); }
     for (let c = 0; c < g.N; c++) if (owner[c] > 0) this.updBorder(c);
@@ -177,11 +177,13 @@ const G = {
     Grid.each4(this.g, cell, (n) => this.updBorder(n));
     if (typeof MapView !== 'undefined') MapView.touch(cell);
     if (o > 0 && S.bAt.has(cell)) this.captureBuilding(cell, o);
+    if (S.ctrl && old > 0 && o > 0) this.ctrlTile(old, o);
     if (old > 0) {
-      const L = S.C[old];
+      const L = S.C[old], mine = this.isPlayer(o);
+      // You take a country only by Annex at 100% control (or every last tile); scraps and capitals no longer flip to you by themselves.
       if (L.tiles === 0) S.pending.push(['dead', old, o]);
-      else if (o > 0 && L.tiles <= Math.max(CONFIG.conquest.mergeTiles, L.startTiles * CONFIG.conquest.mergeShare)) S.pending.push(['annex', old, o]);
-      else if (o > 0 && cell === L.capital) S.pending.push([this.isPlayer(o) || this.isPlayer(old) ? 'annex' : 'capital', old, o]);
+      else if (o > 0 && !mine && L.tiles <= Math.max(CONFIG.conquest.mergeTiles, L.startTiles * CONFIG.conquest.mergeShare)) S.pending.push(['annex', old, o]);
+      else if (o > 0 && cell === L.capital) S.pending.push([this.isPlayer(old) ? 'annex' : 'capital', old, o]);
     }
   },
 
@@ -230,6 +232,7 @@ const G = {
     const r = this.rel(a, b), S = this.S;
     if (r.war || r.ally || (!this.isPlayer(a) && S.time < r.truce)) return false;
     r.war = true; r.warStart = S.time; r.tilesAtStart = { [a]: S.C[a].tiles, [b]: S.C[b].tiles };
+    if (this.isPlayer(a) || this.isPlayer(b)) this.ctrlStart(this.isPlayer(a) ? b : a);
     if (r.route) this.cancelTrade(a, b, true);
     S.C[b].opinion -= 0.4;
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('war', this.isPlayer(a) ? b : a, 'war');
@@ -239,6 +242,7 @@ const G = {
     const r = this.rel(a, b), S = this.S;
     if (!r.war) return;
     r.war = false; r.truce = S.time + CONFIG.diplomacy.truceSeconds;
+    if (this.isPlayer(a) || this.isPlayer(b)) this.ctrlEnd(this.isPlayer(a) ? b : a);
     for (const at of S.attacks) if ((at.from === a && at.to === b) || (at.from === b && at.to === a)) { S.C[at.from].troops += at.troops; at.troops = 0; at.dead = true; }
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('peace', this.isPlayer(a) ? b : a, 'peace');
   },
@@ -561,6 +565,7 @@ const G = {
     if (S.ticks % 30 === 0) this.updateLabels();
     this.warfareTick();
     this.strikesTick(dt);
+    if (S.ticks % 5 === 0) this.ctrlTick(dt * 5);
     if (S.ticks % 10 === 0) {
       this.blockadeTick();
       for (const c of S.C) if (c && c.alive) c.coastArr = c.coast.size ? [...c.coast] : [];
@@ -588,9 +593,11 @@ const G = {
     this.resolvePending();
   },
   // Between two AIs a fallen capital ends the war and the government moves inland (keeps the world from clumping into giants).
+  // When you take an enemy capital the government moves inland and the war goes on (it counts toward your control %).
   capitalMoved(l, w) {
     const L = this.S.C[l];
     L.capital = this.interiorCell(l);
+    if (w > 0 && this.isPlayer(w)) { this.event('flip', -1, 'capture', { cell: this.S.ctrl && this.S.ctrl[l] ? L.capital : L.label.c, from: L.color, to: this.S.C[w].color, mine: true }); return; }
     if (w > 0 && this.rel(l, w).war) this.makePeace(l, w);
   },
   // The tile of country i farthest from any border (multi-source BFS from its border tiles).
