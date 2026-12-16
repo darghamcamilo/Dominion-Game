@@ -3,45 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#18202a">
 <title>Dominion</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body data-theme="sepia">
-  <canvas id="map"></canvas>
-  <div id="hud" class="hidden">
-    <div id="bubbles"></div>
-    <div id="tag" class="hidden"></div>
-    <div id="radial" class="hidden"></div>
-    <div id="pings"></div>
+<body data-theme="modern">
+  <div id="start"></div>
+  <div id="app" class="hidden">
+    <div id="mapwrap"><canvas id="map"></canvas><div id="tooltip"></div></div>
     <header id="topbar"></header>
-    <div id="pop" class="hidden"></div>
-    <div id="warbar" class="hidden"></div>
-    <div id="buildbar" class="hidden"></div>
-    <aside id="techpanel" class="hidden"></aside>
-    <footer id="bottom"></footer>
+    <nav id="dock"></nav>
+    <aside id="panel"></aside>
+    <aside id="logpanel"></aside>
+    <div id="mapctl"></div>
   </div>
-  <div id="screen" class="hidden"></div>
-  <div id="modal" class="hidden"></div>
-  <input type="file" id="importfile" accept=".json,application/json" class="hidden">
+  <div id="modal-root"></div>
+  <div id="toasts"></div>
 
+  <!-- balance + static data -->
   <script src="js/config.js"></script>
+  <script src="data/countries.js"></script>
+  <script src="data/seazones.js"></script>
   <script src="data/eras.js"></script>
+  <!-- engine -->
   <script src="js/util.js"></script>
-  <script src="js/icons.js"></script>
-  <script src="js/sound.js"></script>
-  <script src="js/grid.js"></script>
   <script src="js/game.js"></script>
-  <script src="js/buildings.js"></script>
-  <script src="js/navy.js"></script>
-  <script src="js/warfare.js"></script>
-  <script src="js/ai.js"></script>
-  <script src="js/debug.js"></script>
+  <!-- presentation -->
+  <script src="js/icons.js"></script>
   <script src="js/map.js"></script>
   <script src="js/ui.js"></script>
+  <!-- feature modules (engine + their UI) -->
+  <script src="js/government.js"></script>
+  <script src="js/diplomacy.js"></script>
+  <script src="js/trade.js"></script>
+  <script src="js/war.js"></script>
+  <script src="js/warroom.js"></script>
+  <script src="js/colonize.js"></script>
+  <script src="js/navy.js"></script>
+  <script src="js/admiralty.js"></script>
+  <script src="js/tech.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/events.js"></script>
   <script src="js/save.js"></script>
   <script src="js/main.js"></script>
 </body>
