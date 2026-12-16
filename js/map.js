@@ -153,13 +153,25 @@ const MapView = {
     this.clampView(); this.dirty = true;
   },
   bindInput() {
-    const c = this.canvas; let drag = null, moved = false;
+    const c = this.canvas; let drag = null, moved = false, lastTap = null, press = null;
+    const fire = (e, x, y) => { // the round command menu: double click, right click or long press
+      if (!this.onDouble) return;
+      this.onDouble(this.pick(x, y), { clientX: e.clientX, clientY: e.clientY, x, y }, this.zoneAt(x, y));
+    };
     c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
-    c.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy }; moved = false; c.setPointerCapture(e.pointerId); });
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); fire(e, e.offsetX, e.offsetY); });
+    c.addEventListener('dblclick', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy }; moved = false; c.setPointerCapture(e.pointerId);
+      clearTimeout(press);
+      const ox = e.offsetX, oy = e.offsetY, ev = { clientX: e.clientX, clientY: e.clientY };
+      press = setTimeout(() => { if (drag && !moved) { drag.long = true; fire(ev, ox, oy); } }, 550);
+    });
     c.addEventListener('pointermove', (e) => {
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+        if (Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearTimeout(press); }
         if (moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clampView(); this.dirty = true; c.style.cursor = 'grabbing'; }
         return;
       }
@@ -169,18 +181,26 @@ const MapView = {
       c.style.cursor = (hit || this.fleetAt(e.offsetX, e.offsetY)) ? 'pointer' : 'default';
     });
     c.addEventListener('pointerup', (e) => {
-      c.style.cursor = 'default';
-      if (drag && !moved) {
-        const f = this.fleetAt(e.offsetX, e.offsetY);
-        if (f && this.onFleet) this.onFleet(f, e);
-        else if (this.onClick) this.onClick(this.pick(e.offsetX, e.offsetY), e, this.zoneAt(e.offsetX, e.offsetY));
+      c.style.cursor = 'default'; clearTimeout(press);
+      if (drag && !moved && !drag.long && e.button !== 2) {
+        const now = performance.now();
+        // two taps within 320 ms and 22 px count as a double click (works for mouse, pen and touch)
+        if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 22) {
+          lastTap = null; fire(e, e.offsetX, e.offsetY);
+        } else {
+          lastTap = { t: now, x: e.clientX, y: e.clientY };
+          const f = this.fleetAt(e.offsetX, e.offsetY);
+          if (f && this.onFleet) this.onFleet(f, e);
+          else if (this.onClick) this.onClick(this.pick(e.offsetX, e.offsetY), e, this.zoneAt(e.offsetX, e.offsetY));
+        }
       }
       drag = null;
     });
+    c.addEventListener('pointercancel', () => { drag = null; clearTimeout(press); });
     c.addEventListener('pointerleave', () => { if (this.hover) { this.hover = null; this.dirty = true; } if (this.onHover) this.onHover(null); });
   },
-  pick(sx, sy) {
-    const [x, y] = this.toWorld(sx, sy);
+  pick(sx, sy) { return this.regionAtWorld(...this.toWorld(sx, sy)); },
+  regionAtWorld(x, y) {
     for (const r of G.M.regions) {
       const b = this.bbox[r.id];
       if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
@@ -278,8 +298,43 @@ const MapView = {
     return (this._dots = this.ctx.createPattern(pc, 'repeat'));
   },
 
+  // Static layers (map, cities, rails, labels) are redrawn only when something changes; ships, trains,
+  // smoke and fleets are drawn on top every frame.
+  layer(name) {
+    let c = this[name];
+    if (!c) { c = this[name] = document.createElement('canvas'); }
+    if (c.width !== this.canvas.width || c.height !== this.canvas.height) { c.width = this.canvas.width; c.height = this.canvas.height; }
+    return c;
+  },
   draw() {
     if (!G.S || !this.sphere) return;
+    const main = this.ctx, base = this.layer('_base'), top = this.layer('_top');
+    this.ctx = base.getContext('2d');
+    this.drawBase();
+    this.ctx = top.getContext('2d');
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, top.width, top.height);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawChokepoints(this.ctx);
+    this.drawLabels(this.ctx);
+    if (typeof World !== 'undefined') World.drawCityLabels(this.ctx, this);
+    this.ctx = main;
+    this.dirty = false;
+  },
+  frame(now) {
+    if (!G.S || !this.sphere) return;
+    if (this.dirty || !this._base) this.draw();
+    const ctx = this.ctx, d = this.dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this._base, 0, 0);
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    if (typeof World !== 'undefined') World.drawDynamic(ctx, this, now || performance.now());
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this._top, 0, 0);
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    if (typeof World !== 'undefined') { this.fleetHits = World.drawFleets(ctx, this); World.drawCourse(ctx, this, this.selectedFleet); }
+    else this.drawFleets(ctx);
+  },
+  drawBase() {
     const ctx = this.ctx, T = this.T, v = this.view, d = this.dpr, s = v.scale;
     const W = (m) => ctx.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy);
     const Sx = () => ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -344,12 +399,9 @@ const MapView = {
     // rim
     W(); ctx.strokeStyle = T.rim; ctx.lineWidth = 2.5 / s; ctx.stroke(this.sphere);
     Sx();
+    if (typeof World !== 'undefined') World.drawStatic(ctx, this);
     if (this.mode === 'trade') this.drawTrade(ctx);
     if (this.mode === 'war' || this.mode === 'political') this.drawFronts(ctx);
-    this.drawChokepoints(ctx);
-    this.drawLabels(ctx);
-    this.drawFleets(ctx);
-    this.dirty = false;
   },
 
   drawZones(ctx, s) {
@@ -453,7 +505,20 @@ const MapView = {
   drawTrade(ctx) {
     if (!G.tradeRoutesForMap) return;
     for (const rt of G.tradeRoutesForMap()) {
-      const pts = rt.points.map(([lon, lat]) => { const [wx, wy] = U.proj(lon, lat); return this.toScreen(wx, wy); });
+      let pts;
+      if (typeof World !== 'undefined' && World.land) { // follow the same lanes the ships and trains use
+        const tr = rt.sea ? World.seaRouteTrack(rt.points) : World.landRouteTrack(rt.points);
+        pts = []; tr.pts.forEach((p, i) => { if (i && Math.abs(tr.lonlat[i][0] - tr.lonlat[i - 1][0]) > 180) pts.push(null); pts.push(this.toScreen(p[0], p[1])); });
+        ctx.save(); ctx.lineWidth = rt.mine ? 3 : 1.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.strokeStyle = rt.blocked ? 'rgba(217,83,79,.9)' : rt.mine ? 'rgba(255,214,90,.95)' : 'rgba(255,255,255,.45)';
+        ctx.setLineDash(rt.sea ? [10, 6] : [2, 6]);
+        ctx.beginPath(); let pen = false;
+        for (const p of pts) { if (!p) { pen = false; continue; } pen ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); pen = true; }
+        if (rt.mine) { ctx.save(); ctx.setLineDash([]); ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(60,40,0,.18)'; ctx.stroke(); ctx.restore(); }
+        ctx.stroke(); ctx.restore();
+        continue;
+      }
+      pts = rt.points.map(([lon, lat]) => { const [wx, wy] = U.proj(lon, lat); return this.toScreen(wx, wy); });
       if (pts.length < 2) continue;
       ctx.save();
       ctx.lineWidth = rt.mine ? 3 : 1.4; ctx.lineCap = 'round';

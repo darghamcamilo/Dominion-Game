@@ -109,6 +109,7 @@
       <label class="ctl"><span>Strategy</span><select data-change="setStrat" data-front="${f.id}">${stratOpts(f.strat[me], C.coastal)}</select></label>
       <p class="hint">${G.STRAT_INFO[f.strat[me]]}</p>
       <p class="hint">Enemy strategy: ${recon ? `<b>${U.esc(G.stratName(f.strat[enemy]))}</b>` : '<i>unknown (research reconnaissance)</i>'}</p>
+      <h4 class="list-h">Weapons ${UI.btn('', 'openArms', f.id, { cls: 'sm ghost', icon: 'gear', tip: 'Choose weapons' })}</h4>${UI.armsBlock ? UI.armsBlock(f) : ''}
       <label class="ctl"><span>Troops ${Math.round((f.share[me] || 0) * 100)}%${f.auto[me] ? ' (auto)' : ''}</span><input type="range" min="0" max="100" step="5" value="${Math.round((f.share[me] || 0) * 100)}" data-change="setShare" data-front="${f.id}"></label>
       ${f.auto[me] ? '' : UI.btn('Auto', 'autoShare', f.id, { cls: 'sm ghost' })}
       ${f.type === 'overseas' ? `<p class="hint">Landing force limited by transports: ${U.troops(G.overseasCap(me))}.</p>` : ''}
