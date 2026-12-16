@@ -18,6 +18,13 @@ const CONFIG = {
     overflowDecay: 0.02,             // per second, troops above max (after losing land) bleed off
     far: { start: 150, range: 600, max: 0.4 }, // player only: land over `start` tiles from your capital adds up to 40% fewer troops
   },
+  // Realism: population and GDP density drive troops and gold; mountains slow attacks; big AI empires overstretch.
+  realism: {
+    popFloor: 0.12, popPower: 0.85, weightMin: 0.1, weightMax: 7,   // tile weight = floor + (1-floor) * (density / world mean)^power
+    neutralMin: 0.35,                                              // empty land never costs less than this weight to claim
+    mountainFrom: 0.42, mountainFull: 0.8, mountainCost: 2.2,      // relief above 0.42 starts to cost more, up to 3.2x on high peaks
+    aiFar: { start: 220, range: 700, max: 0.45 },                  // AI land far from its capital adds up to 45% fewer troops
+  },
   gold: {
     perWeight: 0.55,                 // gold per second = perWeight * landWeight^exponent
     exponent: 0.65,
@@ -111,16 +118,24 @@ const CONFIG = {
 
   // Tech: same 8 effects in every era, only the names change (data/eras.js).
   // Price = cost + `income` seconds of your current gold income, so upgrades stay worth saving for as you grow.
+  // Tech tree: five branches; a tier-2 tech needs the tier-1 tech of its branch (req). Indices match each era's tech names.
   tech: [
-    { fx: 'strength', v: 0.15, cost: 4000, income: 10, text: 'Troops fight 15% harder.' },
-    { fx: 'speed', v: 0.3, cost: 4000, income: 15, text: 'Attacks advance 30% faster.' },
-    { fx: 'gold', v: 0.25, cost: 5000, income: 20, text: '+25% gold income.' },
-    { fx: 'navy', v: 0.5, cost: 6000, income: 40, text: 'Warships 50% stronger.' },
-    { fx: 'growth', v: 0.3, cost: 9000, income: 60, text: 'Troops regrow 30% faster.' },
-    { fx: 'trade', v: 0.5, cost: 12000, income: 90, text: 'Trade routes earn 50% more.' },
-    { fx: 'strength', v: 0.25, cost: 20000, income: 150, text: 'Troops fight 25% harder.' },
-    { fx: 'speed', v: 0.4, cost: 26000, income: 200, text: 'Attacks advance 40% faster.' },
+    { fx: 'strength', v: 0.15, cost: 4000, income: 10, branch: 'army', text: 'Troops fight 15% harder.' },
+    { fx: 'speed', v: 0.3, cost: 4000, income: 15, branch: 'move', text: 'Attacks advance 30% faster.' },
+    { fx: 'gold', v: 0.25, cost: 5000, income: 20, branch: 'econ', text: '+25% gold income.' },
+    { fx: 'navy', v: 0.5, cost: 6000, income: 40, branch: 'navy', text: 'Warships 50% stronger.' },
+    { fx: 'growth', v: 0.3, cost: 9000, income: 60, branch: 'people', text: 'Troops regrow 30% faster.' },
+    { fx: 'trade', v: 0.5, cost: 12000, income: 90, branch: 'econ', req: 2, text: 'Trade routes earn 50% more.' },
+    { fx: 'strength', v: 0.25, cost: 20000, income: 150, branch: 'army', req: 0, text: 'Troops fight 25% harder.' },
+    { fx: 'speed', v: 0.4, cost: 26000, income: 200, branch: 'move', req: 1, text: 'Attacks advance 40% faster.' },
   ],
+  // Your army's stance (Army panel): trade attack for defence or the other way round.
+  stances: {
+    attack: { atk: 1.15, def: 0.9 },
+    balanced: { atk: 1, def: 1 },
+    defend: { atk: 0.88, def: 1.25 },
+  },
+  recallShare: 0.85,                 // recalled attacks bring this share of their troops home
 
   // Government is a label with one small flavor bonus.
   governments: {

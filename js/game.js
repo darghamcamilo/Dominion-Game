@@ -17,9 +17,19 @@ const G = {
     let pop = 0, cells = 0;
     regs.forEach((r, ri) => { if (regCells[ri]) { pop += r.pop; cells += regCells[ri]; } });
     const meanDens = pop / Math.max(1, cells);
-    const regW = regs.map((r, ri) => U.clamp(0.35 + 0.65 * Math.sqrt((r.pop / Math.max(1, regCells[ri])) / meanDens), 0.3, 3));
-    g.weight = new Float32Array(g.N); g.cc = new Int16Array(g.N).fill(-1);
-    for (let c = 0; c < g.N; c++) { const ri = g.region[c]; if (ri < 0) continue; g.weight[c] = regW[ri]; g.cc[c] = regK[ri]; }
+    // Tile weight follows population density (crowded Europe or Bengal count far more than empty Siberia or the Sahara);
+    // tile wealth follows GDP density. Both average about 1 over the world.
+    const R = CONFIG.realism;
+    const regW = regs.map((r, ri) => U.clamp(R.popFloor + (1 - R.popFloor) * Math.pow((r.pop / Math.max(1, regCells[ri])) / meanDens, R.popPower), R.weightMin, R.weightMax));
+    let gdp = 0; regs.forEach((r, ri) => { if (regCells[ri]) gdp += r.gdp || r.pop; });
+    const meanG = gdp / Math.max(1, cells);
+    const regG = regs.map((r, ri) => U.clamp(R.popFloor + (1 - R.popFloor) * Math.pow(((r.gdp || r.pop) / Math.max(1, regCells[ri])) / meanG, R.popPower), R.weightMin, R.weightMax));
+    g.weight = new Float32Array(g.N); g.wealth = new Float32Array(g.N); g.cc = new Int16Array(g.N).fill(-1);
+    for (let c = 0; c < g.N; c++) { const ri = g.region[c]; if (ri < 0) continue; g.weight[c] = regW[ri]; g.wealth[c] = regG[ri]; g.cc[c] = regK[ri]; }
+    // relief from the terrain bake (shared with the map renderer): mountains are slow and costly to take
+    g.terrain = typeof Terrain !== 'undefined' ? Terrain.bake(g) : null;
+    g.mtn = new Float32Array(g.N);
+    if (g.terrain) for (let c = 0; c < g.N; c++) { const e = g.terrain.terr[c * 4 + 3] / 255; g.mtn[c] = e <= R.mountainFrom ? 0 : Math.min(1, (e - R.mountainFrom) / (R.mountainFull - R.mountainFrom)); }
     const cat = ids.map((id, k) => {
       const cur = (E.curated && E.curated[id]) || {};
       const core = regs.find((r) => r.id === id);
@@ -108,7 +118,7 @@ const G = {
     const C = [null], idxOfK = new Int16Array(cat.length);
     const add = (x, ai) => {
       const c = { i: C.length, k: x.k, id: x.id, name: x.name, color: x.color, rgb: x.rgb, gov: ai ? x.gov : (opt.gov || x.gov),
-        ai, alive: true, tiles: 0, weight: 0, sx: 0, sy: 0, troops: 0, gold: 0, techs: CONFIG.tech.map(() => false),
+        ai, alive: true, tiles: 0, weight: 0, wealth: 0, sx: 0, sy: 0, troops: 0, gold: 0, techs: CONFIG.tech.map(() => false),
         capital: x.capital, border: new Set(), coast: new Set(), coastArr: [], warships: 0, boats: 0, away: 0, fx: {},
         label: { c: x.capital, size: 0 }, opinion: (U.hash(x.id + 'op') - 0.5) * 0.4, aggr: 0.6 + U.hash(x.id + 'ag') * 0.8,
         next: { think: 0, naval: 0, dip: 0, tech: 0 }, goldRate: 0, farW: 0, distrust: 0, startTiles: 0 };
@@ -120,7 +130,7 @@ const G = {
     for (let c = 0; c < g.N; c++) owner[c] = g.region[c] < 0 ? -1 : (g.cc[c] >= 0 ? idxOfK[g.cc[c]] : 0);
     this.S = {
       C, owner, D, diffId: opt.difficulty || 'easy', time: 0, ticks: 0, speed: 1, paused: false, player: 1,
-      rel: new Map(), attacks: [], ships: [], routes: [], proposals: [], nextProposal: 1, share: 0.3, gameOver: null,
+      rel: new Map(), attacks: [], ships: [], routes: [], proposals: [], nextProposal: 1, share: 0.3, reserve: 0.25, stance: 'balanced', nextAtk: 1, gameOver: null,
       pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, wars: {}, strikes: [], soft: [], ctrl: {},
     };
     for (let c = 0; c < g.N; c++) { const o = owner[c]; if (o > 0) this.gain(C[o], c); }
@@ -149,12 +159,12 @@ const G = {
     S.bAt = new Map(S.buildings.map((b) => [b.cell, b])); S.bver = (S.bver || 0) + 1; if (!(S.linesDirty instanceof Set)) S.linesDirty = new Set();
     this.updateLabels();
   },
-  gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.farW += this.farLoss(c, cell); c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
-  lose(c, cell) { const g = this.g; c.tiles--; c.weight -= g.weight[cell]; c.farW -= this.farLoss(c, cell); c.sx -= cell % g.cols; c.sy -= (cell / g.cols) | 0; c.border.delete(cell); if (g.coast[cell]) c.coast.delete(cell); },
+  gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.wealth = (c.wealth || 0) + g.wealth[cell]; c.farW += this.farLoss(c, cell); c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
+  lose(c, cell) { const g = this.g; c.tiles--; c.weight -= g.weight[cell]; c.wealth -= g.wealth[cell]; c.farW -= this.farLoss(c, cell); c.sx -= cell % g.cols; c.sy -= (cell / g.cols) | 0; c.border.delete(cell); if (g.coast[cell]) c.coast.delete(cell); },
   // Player only: land far from the capital grows fewer troops (a mild brake on huge empires).
+  // Land far from the capital is hard to govern: it adds fewer troops (for AI empires too, so giants overstretch).
   farLoss(c, cell) {
-    if (c.ai) return 0;
-    const F = CONFIG.troops.far, d = this.cellDist(cell, c.capital);
+    const F = c.ai ? CONFIG.realism.aiFar : CONFIG.troops.far, d = this.cellDist(cell, c.capital);
     return d <= F.start ? 0 : this.g.weight[cell] * Math.min(F.max, (d - F.start) / F.range);
   },
 
@@ -195,12 +205,13 @@ const G = {
     c.fx = fx;
   },
   maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * (c.weight - c.farW)) * (1 + c.fx.maxTroops) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.troops * this.bfx(c).city)); },
-  goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.gold * this.bfx(c).city)); },
-  atk(c) { return (1 + c.fx.strength) * (c.ai ? this.S.D.strength : this.S.D.playerStrength); },
+  goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.wealth || c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.gold * this.bfx(c).city)); },
+  stanceOf(c) { return CONFIG.stances[(!c.ai && this.S.stance) || 'balanced'] || CONFIG.stances.balanced; },
+  atk(c) { return (1 + c.fx.strength) * (c.ai ? this.S.D.strength : this.S.D.playerStrength) * this.stanceOf(c).atk; },
   def(c) {
     const A = CONFIG.attack;
     const small = 1 + A.smallCountryBonus * Math.max(0, 1 - c.tiles / A.smallCountryTiles);
-    return (1 + c.fx.strength) * (1 + c.fx.defense) * A.defenseBonus * small * (c.ai ? this.S.D.strength : this.S.D.playerStrength);
+    return (1 + c.fx.strength) * (1 + c.fx.defense) * A.defenseBonus * small * (c.ai ? this.S.D.strength : this.S.D.playerStrength) * this.stanceOf(c).def;
   },
   // Troops away on attacks and boats count against the cap, so you cannot bank troops by attacking.
   economy(c, dt) {
@@ -358,6 +369,18 @@ const G = {
     return { ok: true, mode: 'boat', target: o, declare };
   },
   sendTroops(i, share) { const c = this.S.C[i]; return Math.floor(c.troops * share); },
+  // Troops the player may send without dipping into the home reserve (Army panel); clicks still send the slider share.
+  spare(i) { const c = this.S.C[i]; return c.ai ? c.troops : Math.max(0, c.troops - this.maxTroops(c) * (this.S.reserve || 0)); },
+  // Army panel: pull an attack back (most of its troops come home) or feed it more troops.
+  recall(i, id) {
+    const S = this.S, at = S.attacks.find((a) => a.id === id && a.from === i && !a.dead); if (!at) return false;
+    S.C[i].troops += at.troops * CONFIG.recallShare; at.troops = 0; at.dead = true; return true;
+  },
+  reinforce(i, id, troops) {
+    const S = this.S, at = S.attacks.find((a) => a.id === id && a.from === i && !a.dead), c = S.C[i]; if (!at) return false;
+    troops = Math.min(troops, c.troops); if (troops < CONFIG.attack.minTroops) return false;
+    c.troops -= troops; at.troops += troops; return true;
+  },
 
   attack(i, cell, troops) {
     const chk = this.canAttack(i, cell);
@@ -372,7 +395,7 @@ const G = {
     const S = this.S, A = S.C[i], g = this.g;
     A.troops -= troops;
     let at = S.attacks.find((x) => x.from === i && x.to === to && !x.dead && x.landing < 0);
-    if (!at) { at = { from: i, to, troops: 0, cands: [], landing: -1, aimI: -1, aimJ: -1 }; S.attacks.push(at); this.seed(at); }
+    if (!at) { at = { id: S.nextAtk = (S.nextAtk || 1) + 1, from: i, to, troops: 0, cands: [], landing: -1, aimI: -1, aimJ: -1 }; S.attacks.push(at); this.seed(at); }
     at.troops += troops;
     if (aim != null && aim >= 0) { at.aimI = aim % g.cols; at.aimJ = (aim / g.cols) | 0; }
     if (typeof Sound !== 'undefined' && this.isPlayer(i)) Sound.play('attack');
@@ -382,11 +405,11 @@ const G = {
     for (const c of A.border) Grid.each4(this.g, c, (n) => { if (o[n] === at.to) at.cands.push(n); });
   },
   tileCost(A, to, cell) {
-    const K = CONFIG.attack, w = this.g.weight[cell];
-    if (to === 0) return K.neutralCost * w / this.atk(A);
+    const K = CONFIG.attack, w = this.g.weight[cell], m = 1 + CONFIG.realism.mountainCost * this.g.mtn[cell];
+    if (to === 0) return K.neutralCost * Math.max(CONFIG.realism.neutralMin, w) * m / this.atk(A);
     const B = this.S.C[to];
     const dens = B.troops / Math.max(1, B.weight);
-    let cost = Math.max(K.minTileCost, dens * w) * this.def(B) / this.atk(A);
+    let cost = Math.max(K.minTileCost, dens * w) * m * this.def(B) / this.atk(A);
     cost *= this.defenseMult(B, cell) * this.softMult(B, cell);
     // A capital is defended by a real share of the whole army: you need a bigger force there, not just a lucky spearhead.
     if (cell === B.capital) cost = Math.max(cost * K.capitalMult, B.troops * K.capitalArmy * this.def(B) / this.atk(A)) * (B.ai ? 1 : this.S.D.playerCapital);
@@ -504,7 +527,7 @@ const G = {
     A.boats--;
     if (o === i) { A.troops += s.troops; return; }
     if (o > 0 && !this.rel(i, o).war) { A.troops += s.troops; return; }
-    const at = { from: i, to: o, troops: s.troops, cands: [t], landing: t, aimI: -1, aimJ: -1, takeover: !!s.takeover };
+    const at = { id: S.nextAtk = (S.nextAtk || 1) + 1, from: i, to: o, troops: s.troops, cands: [t], landing: t, aimI: -1, aimJ: -1, takeover: !!s.takeover };
     S.attacks.push(at);
   },
   // ================================================================ tech
@@ -513,6 +536,7 @@ const G = {
   buyTech(i, t) {
     const c = this.S.C[i];
     if (c.techs[t]) return { ok: false, why: 'Already researched.' };
+    const req = CONFIG.tech[t].req; if (req != null && !c.techs[req]) return { ok: false, why: 'Research the tier before it first.', code: 'req' };
     const cost = this.techCost(c, t);
     if (c.gold < cost) return { ok: false, why: `Need ${U.num(cost)} gold.` };
     c.gold -= cost; c.techs[t] = true; this.computeFx(c);
@@ -597,6 +621,7 @@ const G = {
   capitalMoved(l, w) {
     const L = this.S.C[l];
     L.capital = this.interiorCell(l);
+    L.farW = 0; for (let c = 0; c < this.g.N; c++) if (this.S.owner[c] === l) L.farW += this.farLoss(L, c); // distances now count from the new capital
     if (w > 0 && this.isPlayer(w)) { this.event('flip', -1, 'capture', { cell: this.S.ctrl && this.S.ctrl[l] ? L.capital : L.label.c, from: L.color, to: this.S.C[w].color, mine: true }); return; }
     if (w > 0 && this.rel(l, w).war) this.makePeace(l, w);
   },
@@ -629,7 +654,7 @@ const G = {
   autoAttack(P) {
     const S = this.S;
     if (S.attacks.some((a) => a.from === P.i && a.landing < 0 && !a.takeover)) return;
-    if (P.troops < this.maxTroops(P) * 0.25) return;
+    if (P.troops < this.maxTroops(P) * Math.max(0.25, this.S.reserve || 0)) return;
     const m = this.contacts(P.i);
     let target = null;
     if (m.has(0)) target = 0;
@@ -638,7 +663,7 @@ const G = {
       for (const [o] of m) if (o > 0 && this.rel(P.i, o).war) { const d = S.C[o].troops / Math.max(1, S.C[o].weight); if (d < bd) { bd = d; target = o; } }
     }
     if (target == null) return;
-    const troops = this.sendTroops(P.i, S.share);
+    const troops = Math.min(this.sendTroops(P.i, S.share), this.spare(P.i));
     if (troops >= CONFIG.attack.minTroops) this.landAttack(P.i, target, troops, null);
   },
   // Win: every other country gone. Lose: no land left.

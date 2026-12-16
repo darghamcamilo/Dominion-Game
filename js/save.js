@@ -3,7 +3,7 @@
 // A save holds the whole game state; things derived from it (borders, coasts, labels, bonuses) are rebuilt on load.
 const Save = {
   VERSION: 1, META_KEY: 'dominion.saves.meta', AUTO: 'auto',
-  COUNTRY_DERIVED: ['border', 'coast', 'coastArr', 'tiles', 'weight', 'sx', 'sy', 'farW', 'away', 'fx', 'label', 'bfxc', 'bfxv'],
+  COUNTRY_DERIVED: ['border', 'coast', 'coastArr', 'tiles', 'weight', 'wealth', 'sx', 'sy', 'farW', 'away', 'fx', 'label', 'bfxc', 'bfxv'],
   SKIP: new Set(['cands', 'tgt', 'scan', 'firing', 'stuck', 'labA', 'ang', '_a']), // transient fields, rebuilt or recomputed on load
 
   // ---------------------------------------------------------------- storage (IndexedDB, else localStorage)
@@ -130,7 +130,7 @@ const Save = {
     S.routes = routes; S.pending = []; S.searches = 1;
     S.D = CONFIG.difficulty[S.diffId] || CONFIG.difficulty.easy;
     S.owner = this.unrle(st.owner, G.g.N);
-    S.C = st.C.map((c) => c && Object.assign(dec(c), { border: new Set(), coast: new Set(), coastArr: [], tiles: 0, weight: 0, sx: 0, sy: 0, farW: 0, away: 0, fx: {}, label: { c: c.capital, size: 0 } }));
+    S.C = st.C.map((c) => c && Object.assign(dec(c), { border: new Set(), coast: new Set(), coastArr: [], tiles: 0, weight: 0, wealth: 0, sx: 0, sy: 0, farW: 0, away: 0, fx: {}, label: { c: c.capital, size: 0 } }));
     for (const s of S.ships) { if (s.route && !s.path) s.path = s.kind === 'train' ? s.route.rail : s.route.path; s.scan = 0; }
     G.S = S;
     G.rebuildDerived();

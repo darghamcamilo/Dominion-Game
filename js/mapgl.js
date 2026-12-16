@@ -52,7 +52,7 @@ const MapGL = {
     const gl = this.gl;
     for (const k of ['tTerr', 'tDist', 'tOwn', 'tPal']) if (this[k]) gl.deleteTexture(this[k]);
     for (const k of ['landBuf', 'sphereBuf']) if (this[k]) gl.deleteBuffer(this[k]);
-    const T = Terrain.bake(g);
+    const T = g.terrain || Terrain.bake(g); // baked once per era in G.prepareEra
     this.tTerr = this.texture(g.cols, g.rows, T.terr, true);
     this.tDist = this.texture(g.cols, g.rows, T.dist, true);
     this.own = new Uint8Array(g.cols * g.rows * 4);

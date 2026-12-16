@@ -63,7 +63,7 @@ Object.assign(G, {
       if (w.methods.includes('ground') && S.ticks % 10 === 5) {
         const live = S.attacks.find((x) => x.from === P && x.to === o && !x.dead && x.takeover);
         // refeed only when the push is nearly spent, and never below the home reserve (an empty homeland gets overrun)
-        if ((!live || live.troops < me.troops * 0.05) && me.troops > this.maxTroops(me) * CONFIG.war.groundReserve) this.pushGround(P, o);
+        if ((!live || live.troops < me.troops * 0.05) && me.troops > this.maxTroops(me) * Math.max(CONFIG.war.groundReserve, S.reserve || 0)) this.pushGround(P, o);
       }
       if (w.methods.includes('air') && S.time >= w.nextAir) {
         w.nextAir = S.time + W.air.every;

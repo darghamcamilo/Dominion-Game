@@ -2,7 +2,7 @@
 // feedback pings, bottom bar (troop slider, auto attack, warship), Tech + Menu dropdowns, victory screen.
 // Icon names show on hover (desktop) or long press (touch) via data-tip.
 const UI = {
-  actions: {}, pop: null, panels: { build: false, tech: false }, menuFor: 0, menuCell: -1, tagFor: 0, tagCell: -1, overShown: false, askCd: {}, confirmFor: 0,
+  actions: {}, pop: null, panels: { build: false, tech: false, army: false }, menuFor: 0, menuCell: -1, tagFor: 0, tagCell: -1, overShown: false, askCd: {}, confirmFor: 0,
   on(name, fn) { this.actions[name] = fn; },
   act(name, arg) { const f = this.actions[name]; if (f) f(arg); },
   get S() { return G.S; },
@@ -15,7 +15,7 @@ const UI = {
       const el = e.target.closest('[data-tip]');
       clearTimeout(timer);
       if (el) timer = setTimeout(() => { held = el; el.classList.add('tipshow'); setTimeout(() => el.classList.remove('tipshow'), 1400); }, 450);
-      if (!e.target.closest('#radial, #pop, #topbar, #tag, #bubbles, #modal, #bottom, #warbar, #buildbar, #techpanel') && e.target.id !== 'map') { this.closeRadial(); this.closePop(); }
+      if (!e.target.closest('#radial, #pop, #topbar, #tag, #bubbles, #modal, #bottom, #warbar, #buildbar, #techpanel, #armypanel') && e.target.id !== 'map') { this.closeRadial(); this.closePop(); }
     });
     document.addEventListener('pointerup', () => clearTimeout(timer));
     document.addEventListener('pointercancel', () => clearTimeout(timer));
@@ -28,7 +28,10 @@ const UI = {
       Sound.play('click');
       this.act(el.dataset.act, el.dataset.arg);
     });
-    document.addEventListener('input', (e) => { if (e.target.id === 'share') this.setShare(+e.target.value); });
+    document.addEventListener('input', (e) => {
+      if (e.target.id === 'share') this.setShare(+e.target.value);
+      if (e.target.id === 'reserve' && G.S) { G.S.reserve = +e.target.value / 100; this.armyDirty = true; this.renderArmy(); }
+    });
     document.addEventListener('change', async (e) => {
       if (e.target.id !== 'importfile' || !e.target.files[0]) return;
       try { await Save.importText(await e.target.files[0].text()); } catch (err) { this.ping(innerWidth / 2, innerHeight / 2, 'upload'); }
@@ -41,6 +44,7 @@ const UI = {
       if (e.code === 'Space') { e.preventDefault(); this.act('pause'); }
       const k = '1234'.indexOf(e.key); if (k >= 0) this.act('speed', CONFIG.speeds[k]);
       if (e.key === 'Escape') this.escape();
+      if (e.key === '[' || e.key === ']') this.setShare(this.S.share * 100 + (e.key === ']' ? 5 : -5)); // troops per attack
     });
     this.bindActions();
   },
@@ -57,6 +61,7 @@ const UI = {
       <div class="tb-stat world" data-tip="World control">${Icons.svg('globe', 22)}<b id="tb-world">0%</b></div>
       <div class="tb-speed" id="tb-speed"></div>
       <div class="tb-tools">
+        <button data-act="panel" data-arg="army" id="tg-army" data-tip="Army">${Icons.svg('users', 20)}</button>
         <button data-act="panel" data-arg="tech" id="tg-tech" data-tip="Tech">${Icons.svg('flask', 20)}</button>
         <button data-act="saves" id="tg-saves" data-tip="Saves">${Icons.svg('save', 20)}</button>
         <button data-act="pop" data-arg="menu" data-tip="Menu">${Icons.svg('gear', 20)}</button>
@@ -94,6 +99,7 @@ const UI = {
     U.byId('btn-auto').classList.toggle('on', !!P.autoAttack);
     if (this.panels.build) this.renderBuild();
     if (this.panels.tech && (S.ticks % 5 === 0 || this.techDirty)) this.renderTech();
+    if (this.panels.army && (S.ticks % 3 === 0 || this.armyDirty)) this.renderArmy();
     this.renderWar();
     this.renderBubbles();
     if (this.menu && S.ticks % 5 === 0 && (this.menu.sub === 'methods' || (this.menu.o > 0 && G.rel(S.player, this.menu.o).war))) this.renderRadial();
@@ -219,7 +225,7 @@ const UI = {
     if (this.selShip) { this.selShip = null; this.hideTag(); return; }
     const transient = this.menu || this.pop || this.tagFor;
     this.closeAll();
-    if (!transient) { this.setPanel('build', false); this.setPanel('tech', false); }
+    if (!transient) { this.setPanel('build', false); this.setPanel('tech', false); this.setPanel('army', false); }
   },
 
   // ---------------------------------------------------------------- toggle panels (build toolbar, tech), state remembered
@@ -230,13 +236,14 @@ const UI = {
     this.applyPanels();
   },
   applyPanels() {
-    for (const id of ['build', 'tech']) {
-      const el = U.byId(id === 'build' ? 'buildbar' : 'techpanel'), on = this.panels[id];
+    for (const id of ['build', 'tech', 'army']) {
+      const el = U.byId({ build: 'buildbar', tech: 'techpanel', army: 'armypanel' }[id]), on = this.panels[id];
       U.vis(el, on);
       const t = U.byId('tg-' + id); if (t) t.classList.toggle('on', on);
     }
     if (this.panels.build) this.renderBuild();
     if (this.panels.tech) this.renderTech();
+    if (this.panels.army) this.renderArmy();
   },
   renderBuild() {
     const P = this.P, el = U.byId('buildbar'), wcost = G.warshipCost(P);
@@ -249,21 +256,69 @@ const UI = {
       `<span class="sep"></span><button class="ibtn wide bt ${this.placing === 'warship' ? 'on' : ''} ${P.gold < wcost ? 'poor' : ''}" data-act="place" data-arg="warship" ${P.warships >= CONFIG.warships.max ? 'disabled' : ''} data-tip="${U.esc(G.E.ships.war)}">${Icons.svg('ship', 22)}<small>${U.num(wcost)}</small></button>
       <button class="ibtn close" data-act="panel" data-arg="build" data-tip="Close">${Icons.svg('close', 16)}</button>`;
   },
+  // Tech tree: one row per branch, tier 1 then tier 2 (needs tier 1). Each node shows its effect as a number.
   renderTech() {
     this.techDirty = false;
     const P = this.P, el = U.byId('techpanel');
-    const html = `<div class="ph">${Icons.svg('flask', 20)}<span></span><button class="x" data-act="panel" data-arg="tech" data-tip="Close">${Icons.svg('close', 16)}</button></div>
-      <div class="pb">` + CONFIG.tech.map((t, i) => {
-        const own = P.techs[i], cost = G.techCost(P, i);
-        return `<div class="tech ${own ? 'owned' : ''} ${i >= 6 ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
-          ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
-      }).join('') + `<div class="tsec">${Icons.svg('swords', 16)}</div>` + ['air', 'drones', 'cyber', 'naval'].map((k) => {
+    const FX = { strength: ['swords', 'Attack'], speed: ['bolt', 'Speed'], gold: ['coin', 'Gold'], navy: ['ship', 'Navy'], growth: ['arrowup', 'Regrowth'], trade: ['trade', 'Trade'] };
+    const BR = [['army', 'swords'], ['move', 'bolt'], ['econ', 'coin'], ['people', 'users'], ['navy', 'ship']];
+    const totals = {}; CONFIG.tech.forEach((t, i) => { if (P.techs[i]) totals[t.fx] = (totals[t.fx] || 0) + t.v; });
+    const node = (i) => {
+      const t = CONFIG.tech[i], own = P.techs[i], cost = G.techCost(P, i), locked = t.req != null && !P.techs[t.req];
+      const [ic] = FX[t.fx];
+      const btn = own ? `<span class="done">${Icons.svg('check', 16)}</span>`
+        : locked ? `<span class="tlock" data-tip="Needs ${U.esc(G.E.tech[t.req])}">${Icons.svg('lock', 14)}</span>`
+        : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 13)}${U.num(cost)}</button>`;
+      return `<div class="tnode ${own ? 'owned' : locked ? 'locked' : 'open'}" data-tip="${U.esc(t.text)}"><div class="tn-h"><span class="tn-i">${Icons.svg(ic, 15)}</span><b>${U.esc(G.E.tech[i])}</b></div><div class="tn-f"><span class="chip-fx">+${Math.round(t.v * 100)}%</span>${btn}</div></div>`;
+    };
+    const rows = BR.map(([b, ic]) => {
+      const ids = CONFIG.tech.map((t, i) => (t.branch === b ? i : -1)).filter((i) => i >= 0).sort((a, c) => (CONFIG.tech[a].req != null) - (CONFIG.tech[c].req != null));
+      return `<div class="trow"><span class="tbr">${Icons.svg(ic, 16)}</span>${ids.map(node).join('<i class="tlink"></i>')}</div>`;
+    }).join('');
+    const sum = Object.keys(FX).map((k) => `<span class="tsum ${totals[k] ? 'on' : ''}" data-tip="${FX[k][1]}">${Icons.svg(FX[k][0], 14)}<b>+${Math.round((totals[k] || 0) * 100)}%</b></span>`).join('');
+    const html = `<div class="ph">${Icons.svg('flask', 20)}<span class="tsums">${sum}</span><button class="x" data-act="panel" data-arg="tech" data-tip="Close">${Icons.svg('close', 16)}</button></div>
+      <div class="pb"><div class="tree">${rows}</div>` + `<div class="tsec">${Icons.svg('swords', 16)}</div>` + ['air', 'drones', 'cyber', 'naval'].map((k) => {
         const own = G.warTech(P, k), cost = G.warTechCost(P, k), [name, icon] = G.E.wartech[k];
         const text = { air: 'Bombing sorties from your airbases.', drones: 'Cheap strikes, deadly vs low tech.', cyber: 'Shut down their buildings, trade, growth.', naval: 'Naval assaults hit twice as hard.' }[k];
         return `<div class="tech ${own ? 'owned' : ''}"><span class="ticon">${Icons.svg(icon, 20)}</span><div class="tt"><b>${U.esc(name)}</b><small>${text}</small></div>
           ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyWarTech" data-arg="${k}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
       }).join('') + '</div>';
     if (el.dataset.html !== html) { const pb = el.querySelector('.pb'), top = pb ? pb.scrollTop : 0; el.innerHTML = html; el.dataset.html = html; const nb = el.querySelector('.pb'); if (nb) nb.scrollTop = top; } // only when something changed, keeping the scroll
+  },
+  // Army panel: home troops and regrowth, stance, how much stays home, and every front with reinforce and recall.
+  renderArmy() {
+    this.armyDirty = false;
+    const S = this.S, P = this.P, el = U.byId('armypanel'), E = G.E, max = G.maxTroops(P);
+    const mine = S.attacks.filter((a) => a.from === P.i && !a.dead && a.troops >= 1);
+    const boats = S.ships.filter((s) => s.kind === 'boat' && s.owner === P.i && !s.dead);
+    const away = mine.reduce((t, a) => t + a.troops, 0) + boats.reduce((t, b) => t + b.troops, 0);
+    const regrow = (() => { const T = CONFIG.troops, f = G.bfx(P), B = CONFIG.buildings, total = P.troops + P.away;
+      return total >= max ? 0 : T.growth * (1 + P.fx.growth) * (1 + Math.min(B.cap, B.city.growth * f.city + B.factory.growth * f.factory)) * S.D.playerGrowth * max * Math.max(0.04, 1 - total / max); })();
+    const st = S.stance || 'balanced', SD = CONFIG.stances;
+    const stance = [['defend', 'shield', `Defend: defence +${Math.round((SD.defend.def - 1) * 100)}%, attack ${Math.round((SD.defend.atk - 1) * 100)}%`], ['balanced', 'scale', 'Balanced'], ['attack', 'swords', `Attack: attack +${Math.round((SD.attack.atk - 1) * 100)}%, defence ${Math.round((SD.attack.def - 1) * 100)}%`]]
+      .map(([k, ic, tip]) => `<button class="seg ${st === k ? 'on' : ''}" data-act="stance" data-arg="${k}" data-tip="${tip}">${Icons.svg(ic, 18)}</button>`).join('');
+    const rows = mine.sort((a, b) => b.troops - a.troops).map((a) => {
+      const T = a.to > 0 ? S.C[a.to] : null, sea = a.landing >= 0;
+      return `<div class="front"><span class="swatch" style="background:${T ? T.color : '#c9c2b2'}"></span><span class="fn">${T ? U.esc(T.name) : Icons.svg('flag', 14)}</span>${sea ? `<span class="dim" data-tip="Beachhead">${Icons.svg('anchor', 13)}</span>` : ''}
+        <b class="ft">${U.num(a.troops)}</b>
+        <button class="ibtn sm" data-act="atk-more" data-arg="${a.id}" data-tip="Send ${Math.round(S.share * 100)}% more">${Icons.svg('plus', 16)}</button>
+        <button class="ibtn sm" data-act="atk-recall" data-arg="${a.id}" data-tip="Recall (${Math.round(CONFIG.recallShare * 100)}% come home)">${Icons.svg('home', 16)}</button></div>`;
+    }).join('') + boats.map((b) => `<div class="front"><span class="dim">${Icons.svg('ship', 15)}</span><span class="fn">${b.to > 0 && S.C[b.to] ? U.esc(S.C[b.to].name) : ''}</span><b class="ft">${U.num(b.troops)}</b></div>`).join('');
+    const html = `<div class="ph">${Icons.svg('users', 20)}<span></span><button class="x" data-act="panel" data-arg="army" data-tip="Close">${Icons.svg('close', 16)}</button></div>
+      <div class="pb">
+        <div class="astat"><div data-tip="At home"><span class="dim">${Icons.svg(E.unitArt, 16)}</span><b>${U.num(P.troops)}</b><small>/ ${U.num(max)}</small></div>
+          <div data-tip="Regrowth per second"><span class="dim">${Icons.svg('arrowup', 16)}</span><b>+${U.num(regrow)}</b><small>/s</small></div>
+          <div data-tip="Out on attacks and boats"><span class="dim">${Icons.svg('swords', 16)}</span><b>${U.num(away)}</b></div></div>
+        <div class="abar"><i style="width:${(P.troops / Math.max(1, max) * 100).toFixed(1)}%"></i><em style="left:${((S.reserve || 0) * 100).toFixed(1)}%" data-tip="Reserve line"></em></div>
+        <div class="arow"><span class="dim" data-tip="Stance">${Icons.svg('flag', 16)}</span><div class="segs">${stance}</div></div>
+        <div class="arow" data-tip="Keep at home: auto attack and the ground push never send these"><span class="dim">${Icons.svg('home', 16)}</span><input type="range" id="reserve" min="0" max="80" step="5" value="${Math.round((S.reserve || 0) * 100)}" style="--fill:${((S.reserve || 0) / 0.8 * 100).toFixed(1)}%"><b>${Math.round((S.reserve || 0) * 100)}%</b></div>
+        <div class="fronts">${rows || `<div class="sv-empty">${Icons.svg('swords', 22)}</div>`}</div>
+        ${mine.length > 1 ? `<button class="big-btn load" data-act="atk-recall-all">${Icons.svg('home', 16)} ${Icons.svg('swords', 14)}</button>` : ''}
+      </div>`;
+    if (el.dataset.html !== html) {
+      const focus = document.activeElement && document.activeElement.id === 'reserve'; // don't rebuild under a dragging slider
+      if (!focus) { el.innerHTML = html; el.dataset.html = html; }
+    }
   },
   attack(cell, x, y) {
     const S = this.S, P = S.player;
@@ -430,6 +485,10 @@ const UI = {
       if (!r.ok) { const el = document.querySelector(`#radial [data-arg="${arg}"]`); const bb = el && el.getBoundingClientRect(); if (bb) this.ping(bb.left + bb.width / 2, bb.top, { tech: 'flask', airbase: 'plane', port: 'anchor', warship: 'ship', gold: 'coin', cooldown: 'clock' }[r.need] || 'close'); }
       this.radialAt = 0; this.renderRadial(); this.update();
     });
+    this.on('stance', (k) => { this.S.stance = k; Sound.play('click'); this.armyDirty = true; this.renderArmy(); });
+    this.on('atk-recall', (id) => { if (G.recall(P(), +id)) Sound.play('click'); this.armyDirty = true; this.renderArmy(); this.update(); });
+    this.on('atk-recall-all', () => { for (const a of this.S.attacks.filter((x) => x.from === P() && !x.dead)) G.recall(P(), a.id); this.armyDirty = true; this.renderArmy(); this.update(); });
+    this.on('atk-more', (id) => { const ok = G.reinforce(P(), +id, G.sendTroops(P(), this.S.share)); if (ok) Sound.play('attack'); this.armyDirty = true; this.renderArmy(); this.update(); });
     this.on('buyWarTech', (k) => { const r = G.buyWarTech(P(), k); if (r.ok) Sound.play('capture'); this.techDirty = true; this.update(); });
     this.on('r-close', () => this.closeRadial());
     this.on('place', (type) => this.setPlacing(this.placing === type ? null : type));

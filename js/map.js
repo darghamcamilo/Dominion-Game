@@ -542,6 +542,8 @@ const MapView = {
     for (const b of S.buildings) {
       const [x, y] = this.cellScreen(b.cell);
       if (x < -d || y < -d || x > this.w + d || y > this.h + d) continue;
+      // far out only capitals, then cities and ports; every building once you zoom in (keeps the world view readable)
+      if (z < 1.35 ? !b.capital : z < 2.1 ? b.type !== 'city' && b.type !== 'port' : false) continue;
       if (b.type === 'port' && b.ang == null) b.ang = this.seaAngle(b.cell);
       const dd = d * (b.type === 'city' ? 1 + Math.min(b.level, 5) * 0.06 : 1) * (b.capital ? 1.12 : 1);
       if (dd < 21) { // far out a detailed sprite is just a speck: a clean owner-coloured marker reads better
