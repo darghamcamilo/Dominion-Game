@@ -29,8 +29,14 @@ const UI = {
       this.act(el.dataset.act, el.dataset.arg);
     });
     document.addEventListener('input', (e) => { if (e.target.id === 'share') this.setShare(+e.target.value); });
+    document.addEventListener('change', async (e) => {
+      if (e.target.id !== 'importfile' || !e.target.files[0]) return;
+      try { await Save.importText(await e.target.files[0].text()); } catch (err) { this.ping(innerWidth / 2, innerHeight / 2, 'upload'); }
+      e.target.value = ''; if (this.svOpen) this.renderSaves();
+    });
     document.addEventListener('keydown', (e) => {
       if (e.target.matches('input')) return;
+      if (e.key === 'Escape' && this.svOpen) { this.closeSaves(); return; }
       if (!G.S || Main.mode !== 'game') return;
       if (e.code === 'Space') { e.preventDefault(); this.act('pause'); }
       const k = '1234'.indexOf(e.key); if (k >= 0) this.act('speed', CONFIG.speeds[k]);
@@ -52,6 +58,7 @@ const UI = {
       <div class="tb-speed" id="tb-speed"></div>
       <div class="tb-tools">
         <button data-act="panel" data-arg="tech" id="tg-tech" data-tip="Tech">${Icons.svg('flask', 20)}</button>
+        <button data-act="saves" id="tg-saves" data-tip="Saves">${Icons.svg('save', 20)}</button>
         <button data-act="pop" data-arg="menu" data-tip="Menu">${Icons.svg('gear', 20)}</button>
       </div>`;
     U.byId('bottom').innerHTML = `
@@ -340,6 +347,15 @@ const UI = {
     });
     this.on('sound', () => { Sound.set(!Sound.on); this.popDirty = true; this.update(); });
     this.on('restart', () => Main.restart());
+    // ---- saves
+    this.on('saves', () => this.openSaves());
+    this.on('sv-close', () => this.closeSaves());
+    this.on('sv-new', async () => { await Save.save(null); this.renderSaves(); this.savedFlash(); });
+    this.on('sv-load', async (id) => { this.closeSaves(true); const ok = await Save.load(id); if (!ok) this.ping(innerWidth / 2, innerHeight / 2, 'folder'); });
+    this.on('sv-del', async (id) => { if (this.svConfirm !== id) { this.svConfirm = id; this.renderSaves(); return; } this.svConfirm = null; await Save.del(id); this.renderSaves(); });
+    this.on('sv-ren', (id) => { this.svEdit = id; this.renderSaves(); const i = U.byId('sv-name'); if (i) { i.focus(); i.select(); } });
+    this.on('sv-exp', (id) => Save.exportFile(id));
+    this.on('sv-imp', () => U.byId('importfile').click());
     this.on('quit', () => Main.mainMenu());
     this.on('overWatch', () => { this.closeModal(); this.S.gameOver.watch = true; this.S.paused = false; });
     this.on('overNew', () => { this.closeModal(); Main.newGameScreen(); });
@@ -369,6 +385,46 @@ const UI = {
     }
   },
 
+  // ---------------------------------------------------------------- saves list (top bar disk, main menu Load)
+  openSaves() {
+    this.closeAll();
+    this.svPrevPaused = G.S ? G.S.paused : null;
+    if (G.S && Main.mode === 'game') G.S.paused = true;
+    this.svConfirm = null; this.svEdit = null; this.svOpen = true;
+    this.renderSaves();
+  },
+  closeSaves(keepPaused) {
+    if (!this.svOpen) return;
+    this.svOpen = false; this.closeModal();
+    if (G.S && Main.mode === 'game' && !keepPaused && this.svPrevPaused !== null) G.S.paused = this.svPrevPaused;
+  },
+  renderSaves() {
+    const list = Save.list(), inGame = Main.mode === 'game';
+    const when = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+    const rows = list.map((m) => `<div class="sv-row ${m.id === Save.AUTO ? 'auto' : ''}">
+        <span class="swatch" style="background:${m.color}"></span>
+        <div class="sv-main">${this.svEdit === m.id ? `<input id="sv-name" data-id="${m.id}" value="${U.esc(m.name)}" maxlength="40">` : `<b>${U.esc(m.name)}</b>`}
+          <small>${m.id === Save.AUTO ? Icons.svg('restart', 12) + ' ' : ''}${U.esc(m.eraName)} · ${U.esc(m.country)} · ${when(m.savedAt)}</small></div>
+        <span class="sv-world" data-tip="World control">${Icons.svg('globe', 15)}${m.world}%</span>
+        <button class="ibtn sm good" data-act="sv-load" data-arg="${m.id}" data-tip="Load">${Icons.svg('play', 18)}</button>
+        <button class="ibtn sm" data-act="sv-ren" data-arg="${m.id}" data-tip="Rename">${Icons.svg('pencil', 17)}</button>
+        <button class="ibtn sm" data-act="sv-exp" data-arg="${m.id}" data-tip="Export">${Icons.svg('download', 17)}</button>
+        <button class="ibtn sm ${this.svConfirm === m.id ? 'bad' : ''}" data-act="sv-del" data-arg="${m.id}" data-tip="${this.svConfirm === m.id ? 'Tap again to delete' : 'Delete'}">${Icons.svg(this.svConfirm === m.id ? 'check' : 'trash', 17)}</button>
+      </div>`).join('');
+    this.modal(`<div class="saves"><div class="sv-h">${Icons.svg('folder', 22)}<span></span>
+        ${inGame ? `<button class="ibtn sm good" data-act="sv-new" data-tip="Save now">${Icons.svg('save', 18)}</button>` : ''}
+        <button class="ibtn sm" data-act="sv-imp" data-tip="Import">${Icons.svg('upload', 18)}</button>
+        <button class="ibtn sm" data-act="sv-close" data-tip="Close">${Icons.svg('close', 16)}</button></div>
+      <div class="sv-list">${rows || `<div class="sv-empty">${Icons.svg('folder', 28)}</div>`}</div></div>`);
+    const inp = U.byId('sv-name');
+    if (inp) {
+      const done = () => { if (!this.svEdit) return; Save.rename(inp.dataset.id, inp.value || 'Save'); this.svEdit = null; this.renderSaves(); };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') { this.svEdit = null; this.renderSaves(); } e.stopPropagation(); });
+      inp.addEventListener('blur', done);
+    }
+  },
+  savedFlash() { const b = U.byId('tg-saves'); if (!b) return; b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); },
+
   // ---------------------------------------------------------------- victory / defeat
   showGameOver() {
     const S = this.S, o = S.gameOver; this.overShown = true; S.paused = true;
@@ -386,5 +442,5 @@ const UI = {
         <button class="ibtn" data-act="overMenu" data-tip="Main menu">${Icons.svg('home', 22)}</button></div></div>`);
   },
   modal(html) { const m = U.byId('modal'); m.innerHTML = `<div class="modal-card">${html}</div>`; m.classList.remove('hidden'); },
-  closeModal() { const m = U.byId('modal'); m.classList.add('hidden'); m.innerHTML = ''; },
+  closeModal() { this.svOpen = false; const m = U.byId('modal'); m.classList.add('hidden'); m.innerHTML = ''; },
 };

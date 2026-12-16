@@ -138,6 +138,15 @@ const G = {
     this.updateLabels();
   },
 
+  // After loading a save: rebuild everything that is derived from land ownership.
+  rebuildDerived() {
+    const S = this.S, g = this.g;
+    for (let c = 0; c < g.N; c++) { const o = S.owner[c]; if (o > 0) this.gain(S.C[o], c); }
+    for (let c = 0; c < g.N; c++) if (S.owner[c] > 0) this.updBorder(c);
+    for (const c of S.C) if (c) { this.computeFx(c); c.coastArr = [...c.coast]; }
+    for (const at of S.attacks) { at.cands = []; this.seed(at); if (at.landing >= 0) at.cands.push(at.landing); }
+    this.updateLabels();
+  },
   gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.farW += this.farLoss(c, cell); c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
   lose(c, cell) { const g = this.g; c.tiles--; c.weight -= g.weight[cell]; c.farW -= this.farLoss(c, cell); c.sx -= cell % g.cols; c.sy -= (cell / g.cols) | 0; c.border.delete(cell); if (g.coast[cell]) c.coast.delete(cell); },
   // Player only: land far from the capital grows fewer troops (a mild brake on huge empires).

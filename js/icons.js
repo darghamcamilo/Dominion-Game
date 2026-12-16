@@ -58,6 +58,11 @@ const Icons = {
     brokenflag: '<path d="M5.5 21V13M5.5 10V3.5"/><path d="M5.5 4.5c4-2 6 2 10 0v8c-4 2-6-2-10 0"/><path d="M3.5 12.5l4-1"/>',
     fast: '<path d="M3 6l7 6-7 6zM12 6l7 6-7 6z"/>',
     hammer: '<path d="M14.5 6.5l3-3 3 3-3 3z"/><path d="M16 8L5 19a1.8 1.8 0 0 1-2.5-2.5L13.5 5.5"/><path d="M12 4.5c1.5-1.5 4-1.5 5 0"/>',
+    trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/>',
+    pencil: '<path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5zM13.5 7l3 3"/>',
+    download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',
+    upload: '<path d="M12 15.5v-11M7.5 9L12 4.5 16.5 9M5 19.5h14"/>',
+    folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     pin: '<path d="M12 21s-6.5-6.3-6.5-11a6.5 6.5 0 0 1 13 0c0 4.7-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
   },
   svg(name, size = 18, cls = '') {

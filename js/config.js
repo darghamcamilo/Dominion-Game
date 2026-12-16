@@ -5,6 +5,7 @@ const CONFIG = {
   maxTicksPerFrame: 8,
   speeds: [1, 2, 4, 8],
   // Gestures: two taps within doubleMs and doublePx = double tap; moving more than the slop = pan, not a tap.
+  autosaveMs: 60000,
   input: { doubleMs: 300, doublePx: 20, longMs: 500, mouseSlop: 6, touchSlop: 10 },
 
   troops: {
