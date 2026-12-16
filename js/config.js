@@ -57,8 +57,9 @@ const CONFIG = {
     patrolRadius: 70,
   },
   trade: {
-    interval: 10,                    // a trade ship leaves every N seconds per route
-    payout: 2.2,                     // gold per arrival = payout * routeLength^0.8 (both sides)
+    interval: 4,                     // a trade boat or train leaves every N seconds per route (alternating ends)
+    payout: 0.9,                     // gold per arrival = payout * routeLength^0.8 (both sides)
+    trainSpeed: 1.6,                 // land tiles per tick
     lengthExp: 0.8,
     shipSpeed: 2,
     shipHp: 15,

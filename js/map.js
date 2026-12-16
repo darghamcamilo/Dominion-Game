@@ -354,34 +354,70 @@ const MapView = {
     m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, this.mask.width, this.mask.height);
     m.setTransform(d * s, 0, 0, d * s, d * v.ox, d * v.oy); m.fillStyle = '#fff'; m.fill(this.land);
   },
+  // Rail lines and the player's sea lanes, cached in their own layer until the view or the routes change.
   drawRoutes(ctx) {
-    const S = G.S, P = S.player;
-    if (!S.routes.length) return;
-    ctx.save(); ctx.setLineDash([3, 5]); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(255,255,255,.45)';
-    for (const r of S.routes) {
-      if (!r.path || (r.a !== P && r.b !== P)) continue;
-      ctx.beginPath();
-      for (let k = 0; k < r.path.length; k += 3) { const [x, y] = this.cellScreen(r.path[k]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-      ctx.stroke();
+    const S = G.S, v = this.view, d = this.dpr;
+    const key = [v.scale, v.ox, v.oy, this.w, this.h, S.routesVer || 0, (S.lines || []).length, S.routes.length].join();
+    if (!this.rails || this.rails.width !== this.canvas.width || this.rails.height !== this.canvas.height) {
+      this.rails = this.rails || document.createElement('canvas'); this.rails.width = this.canvas.width; this.rails.height = this.canvas.height; this.railKey = null;
     }
-    ctx.restore();
+    if (key !== this.railKey) {
+      this.railKey = key;
+      const rc = this.rails.getContext('2d'), z = v.scale / this.fit, P = S.player;
+      rc.setTransform(1, 0, 0, 1, 0, 0); rc.clearRect(0, 0, this.rails.width, this.rails.height);
+      rc.setTransform(d, 0, 0, d, 0, 0); rc.lineJoin = 'round'; rc.lineCap = 'round';
+      const step = z < 1.5 ? 4 : z < 4 ? 2 : 1;
+      const line = (path) => { rc.beginPath(); for (let k = 0; k < path.length; k += step) { const [x, y] = this.cellScreen(path[k]); k ? rc.lineTo(x, y) : rc.moveTo(x, y); } const [x, y] = this.cellScreen(path[path.length - 1]); rc.lineTo(x, y); };
+      const rails = S.routes.filter((r) => r.rail).map((r) => r.rail).concat((S.lines || []).map((l) => l.rail));
+      if (z >= 2) { // sleepers
+        rc.setLineDash([1.2, 3.4]); rc.lineWidth = Math.min(6, 2 + z * 0.6); rc.strokeStyle = 'rgba(70,50,30,.32)';
+        for (const p of rails) { line(p); rc.stroke(); }
+        rc.setLineDash([]);
+      }
+      rc.lineWidth = z < 1.5 ? 0.9 : 1.4; rc.strokeStyle = z < 1.5 ? 'rgba(70,50,30,.35)' : 'rgba(55,40,25,.7)';
+      for (const p of rails) { line(p); rc.stroke(); }
+      rc.setLineDash([3, 5]); rc.lineWidth = 1.2; rc.strokeStyle = 'rgba(255,255,255,.45)';
+      for (const r of S.routes) { if (!r.path || (r.a !== P && r.b !== P)) continue; line(r.path); rc.stroke(); }
+      rc.setLineDash([]);
+    }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.rails, 0, 0); ctx.restore();
   },
+  // Ships and trains. Zoomed out, trade boats and trains are drawn as batched dots (and thinned if there are very many);
+  // the number of routes is never limited.
   drawShips(ctx) {
-    const S = G.S, g = G.g, z = this.view.scale / this.fit;
-    const art = G.E.shipArt;
-    for (const sh of S.ships) {
-      const [gx, gy] = G.shipPos(sh);
-      const [x, y] = this.gridScreen(gx, gy);
-      if (x < -20 || y < -20 || x > this.w + 20 || y > this.h + 20) continue;
+    const S = G.S, z = this.view.scale / this.fit, art = G.E.shipArt, far = z < 1.8;
+    const traffic = [], navy = [];
+    for (const sh of S.ships) (sh.kind === 'trade' || sh.kind === 'train' ? traffic : navy).push(sh);
+    const pos = (sh) => { const [gx, gy] = G.shipPos(sh); return this.gridScreen(gx, gy); };
+    const on = (x, y) => x > -20 && y > -20 && x < this.w + 20 && y < this.h + 20;
+    if (far) {
+      const stride = Math.max(1, Math.ceil(traffic.length / 900)), byColor = new Map();
+      for (let k = 0; k < traffic.length; k += stride) {
+        const sh = traffic[k], [x, y] = pos(sh); if (!on(x, y)) continue;
+        const c = S.C[sh.owner].color; if (!byColor.has(c)) byColor.set(c, []); byColor.get(c).push(x, y, sh.kind === 'train');
+      }
+      ctx.lineWidth = 0.8; ctx.strokeStyle = 'rgba(20,20,20,.7)';
+      for (const [c, a] of byColor) {
+        ctx.fillStyle = c; ctx.beginPath();
+        for (let k = 0; k < a.length; k += 3) a[k + 2] ? ctx.rect(a[k] - 2.2, a[k + 1] - 1.3, 4.4, 2.6) : ctx.rect(a[k] - 1.6, a[k + 1] - 1.6, 3.2, 3.2);
+        ctx.fill(); ctx.stroke();
+      }
+    } else {
+      for (const sh of traffic) {
+        const [x, y] = pos(sh); if (!on(x, y)) continue;
+        const [gx2, gy2] = G.shipPos({ ...sh, pos: sh.pos + 1 }), [x2, y2] = this.gridScreen(gx2, gy2);
+        const size = U.clamp(0.75 + z * 0.08, 0.75, 2.2);
+        if (sh.kind === 'train') Trains.draw(ctx, x, y, Math.atan2(y2 - y, x2 - x), 4.2 * size, S.C[sh.owner].color);
+        else Ships.draw(ctx, x, y, 6 * size, x2 >= x ? 1 : -1, 'trade', art, S.C[sh.owner].color, false);
+      }
+    }
+    for (const sh of navy) {
+      const [x, y] = pos(sh); if (!on(x, y)) continue;
       let dir = 1;
       if (sh.kind === 'war') dir = Math.cos(sh.dir || 0) >= 0 ? 1 : -1;
-      else { const [nx] = G.shipPos({ ...sh, pos: sh.pos + 1 }); dir = nx >= gx ? 1 : -1; }
-      const mine = sh.owner === S.player || (sh.route && (sh.route.a === S.player || sh.route.b === S.player));
-      const base = sh.kind === 'war' ? 9 : sh.kind === 'boat' ? 7.5 : mine ? 6 : 4.5;
-      const size = base * U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-      ctx.globalAlpha = sh.kind === 'trade' && !mine ? 0.55 : 1;
+      else { const [gx, gy] = G.shipPos(sh), [nx] = G.shipPos({ ...sh, pos: sh.pos + 1 }); dir = nx >= gx ? 1 : -1; }
+      const size = (sh.kind === 'war' ? 9 : 7.5) * U.clamp(0.75 + z * 0.08, 0.75, 2.2);
       Ships.draw(ctx, x, y, size, dir, sh.kind, art, S.C[sh.owner].color, sh.firing);
-      ctx.globalAlpha = 1;
       if (sh.kind === 'boat' && z > 2.5) this.text(ctx, U.num(sh.troops), x, y - size * 1.3, 10, '#fff', 'rgba(0,0,0,.6)', 600);
     }
   },
@@ -419,7 +455,7 @@ const Ships = {
     ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(1, s * 0.13); ctx.strokeStyle = 'rgba(20,25,30,.85)';
     // wake
     ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.ellipse(-s * 1.1, s * 0.35, s * 0.9, s * 0.18, 0, 0, 7); ctx.fill();
-    const hullCol = kind === 'trade' ? '#f3ead6' : color;
+    const hullCol = color; // every vessel shows its owner's colour
     const hull = (len, h, bow) => { ctx.beginPath(); ctx.moveTo(-len, -h * 0.2); ctx.lineTo(len * bow, -h * 0.2); ctx.lineTo(len * 0.7, h * 0.6); ctx.lineTo(-len * 0.85, h * 0.6); ctx.closePath(); ctx.fillStyle = hullCol; ctx.fill(); ctx.stroke(); };
     if (art === 'galley') {
       hull(s * 1.2, s, 1.25);
@@ -501,5 +537,17 @@ const Draw = {
     else if (mark === 'minus') { ctx.moveTo(x - k * 1.3, y); ctx.lineTo(x + k * 1.3, y); }
     else if (mark === 'arrow') { ctx.moveTo(x - k, y); ctx.lineTo(x + k, y); ctx.moveTo(x + k * 0.2, y - k * 0.8); ctx.lineTo(x + k, y); ctx.lineTo(x + k * 0.2, y + k * 0.8); }
     ctx.stroke();
+  },
+};
+
+// Little trains: an engine and two wagons in the owner's colour, pointing along the track.
+const Trains = {
+  draw(ctx, x, y, ang, s, color) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.lineWidth = Math.max(0.8, s * 0.18); ctx.strokeStyle = 'rgba(25,20,15,.9)'; ctx.lineJoin = 'round';
+    for (let k = 2; k >= 1; k--) { ctx.fillStyle = k === 2 ? '#e9dcc0' : color; ctx.beginPath(); ctx.rect(-s * (1.2 + k * 1.25), -s * 0.45, s * 1.1, s * 0.9); ctx.fill(); ctx.stroke(); }
+    ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(-s * 1.1, -s * 0.55); ctx.lineTo(s * 0.6, -s * 0.55); ctx.lineTo(s * 1.05, 0); ctx.lineTo(s * 0.6, s * 0.55); ctx.lineTo(-s * 1.1, s * 0.55); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2b2722'; ctx.fillRect(-s * 0.2, -s * 0.25, s * 0.35, s * 0.5);
+    ctx.restore();
   },
 };

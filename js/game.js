@@ -260,16 +260,20 @@ const G = {
   startTrade(a, b) {
     const S = this.S, r = this.rel(a, b), A = S.C[a], B = S.C[b];
     if (r.war || r.route) return false; // no cap: you can trade with everyone at once
+    // Connected by land (shared border or any land path): a rail line from their capital to the nearest land of ours.
+    // Otherwise trade boats over the sea.
+    const own = S.owner, rail = Grid.straighten(this.g, Grid.landPath(this.g, [B.capital], (c) => own[c] === a, 70000), true);
     let path = null;
-    if (A.coast.size && B.coast.size) {
+    if (!rail && A.coast.size && B.coast.size) {
       const src = [];
       const arr = [...B.coast]; const step = Math.max(1, Math.floor(arr.length / 300));
       for (let k = 0; k < arr.length; k += step) for (const w of Grid.waterAround(this.g, arr[k])) src.push(w);
       path = Grid.waterPath(this.g, src, (c) => this.waterTouches(c, a), 60000);
     }
-    const len = path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
-    const route = { a, b, path, len, t: CONFIG.trade.interval * 0.5, dir: 0 };
-    r.route = route; S.routes.push(route);
+    if (path) path = Grid.straighten(this.g, path, false);
+    const len = rail ? rail.length : path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
+    const route = { a, b, kind: rail ? 'rail' : path ? 'sea' : 'none', path, rail, len, t: CONFIG.trade.interval * Math.random(), dir: 0 };
+    r.route = route; S.routes.push(route); S.routesVer = (S.routesVer || 0) + 1;
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('trade', this.isPlayer(a) ? b : a, 'trade');
     return true;
   },
@@ -278,7 +282,7 @@ const G = {
     const S = this.S, r = this.rel(a, b);
     if (!r.route) return;
     const route = r.route; r.route = null;
-    S.routes = S.routes.filter((x) => x !== route);
+    S.routes = S.routes.filter((x) => x !== route); S.routesVer = (S.routesVer || 0) + 1;
     for (const s of S.ships) if (s.route === route) s.dead = true;
     if (!quiet && (this.isPlayer(a) || this.isPlayer(b))) this.event('untrade', this.isPlayer(a) ? b : a);
   },
@@ -292,10 +296,11 @@ const G = {
       r.t += dt;
       if (r.t < T.interval) continue;
       r.t = 0;
-      if (!r.path) { this.paid(r); continue; }
       const fromA = r.dir === 0; r.dir ^= 1;
       const owner = fromA ? r.a : r.b;
-      S.ships.push({ kind: 'trade', owner, route: r, path: r.path, rev: !fromA, pos: 0, hp: T.shipHp, speed: T.shipSpeed });
+      if (r.kind === 'rail') S.ships.push({ kind: 'train', owner, route: r, path: r.rail, rev: !fromA, pos: 0, hp: 1, speed: T.trainSpeed });
+      else if (r.kind === 'sea') S.ships.push({ kind: 'trade', owner, route: r, path: r.path, rev: !fromA, pos: 0, hp: T.shipHp, speed: T.shipSpeed });
+      else this.paid(r);
     }
   },
   paid(r) {
@@ -495,7 +500,7 @@ const G = {
         w.scan = 5; w.tgt = null;
         let bd = W.sight * W.sight;
         for (const o of S.ships) {
-          if (o.dead || o === w || o.owner === w.owner || !this.rel(w.owner, o.owner).war) continue;
+          if (o.dead || o === w || o.kind === 'train' || o.owner === w.owner || !this.rel(w.owner, o.owner).war) continue;
           const [ox, oy] = this.shipPos(o), d = (ox - w.x) ** 2 + (oy - w.y) ** 2;
           if (d < bd) { bd = d; w.tgt = o; }
         }

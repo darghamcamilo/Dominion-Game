@@ -108,7 +108,7 @@ const Save = {
       st[k] = enc(S[k]);
     }
     st.routes = S.routes.map((r) => enc(r, true));
-    st.ships = S.ships.map((s) => { const o = enc(s); if (s.route && s.path === s.route.path) delete o.path; return o; });
+    st.ships = S.ships.map((s) => { const o = enc(s); if (s.route && (s.path === s.route.path || s.path === s.route.rail)) delete o.path; return o; });
     st.C = S.C.map((c) => { if (!c) return null; const o = {}; for (const k of Object.keys(c)) if (!this.COUNTRY_DERIVED.includes(k)) o[k] = enc(c[k]); return o; });
     st.owner = this.rle(S.owner);
     return st;
@@ -131,7 +131,7 @@ const Save = {
     S.D = CONFIG.difficulty[S.diffId] || CONFIG.difficulty.easy;
     S.owner = this.unrle(st.owner, G.g.N);
     S.C = st.C.map((c) => c && Object.assign(dec(c), { border: new Set(), coast: new Set(), coastArr: [], tiles: 0, weight: 0, sx: 0, sy: 0, farW: 0, away: 0, fx: {}, label: { c: c.capital, size: 0 } }));
-    for (const s of S.ships) { if (s.route && !s.path) s.path = s.route.path; s.scan = 0; }
+    for (const s of S.ships) { if (s.route && !s.path) s.path = s.kind === 'train' ? s.route.rail : s.route.path; s.scan = 0; }
     G.S = S;
     G.rebuildDerived();
   },
