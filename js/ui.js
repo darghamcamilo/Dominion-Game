@@ -95,17 +95,19 @@ const UI = {
     if (this.panels.tech && (S.ticks % 5 === 0 || this.techDirty)) this.renderTech();
     this.renderWar();
     this.renderBubbles();
+    if (this.menu && this.menu.sub === 'methods' && S.ticks % 5 === 0) this.renderRadial();
     if (this.tagFor) this.renderTag();
     if (this.pop && (S.ticks % 5 === 0 || this.popDirty)) this.renderPop();
     if (S.gameOver && !this.overShown) this.showGameOver();
   },
   renderWar() {
     const S = this.S, ws = G.warStatus(S.player), el = U.byId('warbar');
-    if (!ws && !S.takeover) { el.classList.add('hidden'); return; }
+    if (!ws) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
     const p = ws ? ws.mine / Math.max(1, ws.mine + ws.theirs) : 1;
-    const dots = (ws ? ws.enemies : []).slice(0, 5).map((e) => `<span class="swatch" style="background:${S.C[e].color}"></span>`).join('');
-    const take = S.takeover ? `<button class="take" data-act="r-untake" data-arg="${S.takeover}" data-tip="Stop take over">${Icons.svg('crown', 16)}<span class="swatch" style="background:${S.C[S.takeover].color}"></span></button>` : '';
+    const dots = ws.enemies.slice(0, 4).map((e) => { const w = S.wars && S.wars[e], ms = w ? w.methods : [];
+      return `<span class="enemy"><span class="swatch" style="background:${S.C[e].color}"></span>${ms.map((m) => Icons.svg(this.methodIcon(m), 13)).join('')}</span>`; }).join('');
+    const take = '';
     el.innerHTML = `<span class="swatch" style="background:${this.P.color}"></span><b>${U.num(ws ? ws.mine : this.P.troops)}</b>
       <div class="wb-bar"><i style="width:${(p * 100).toFixed(1)}%"></i></div><b>${U.num(ws ? ws.theirs : 0)}</b>${dots}${take}`;
     el.className = p >= 0.5 ? 'winning' : 'losing';
@@ -237,6 +239,11 @@ const UI = {
         const own = P.techs[i], cost = G.techCost(P, i);
         return `<div class="tech ${own ? 'owned' : ''} ${i >= 6 ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
           ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
+      }).join('') + `<div class="tsec">${Icons.svg('swords', 16)}</div>` + ['air', 'drones', 'cyber', 'naval'].map((k) => {
+        const own = G.warTech(P, k), cost = G.warTechCost(P, k), [name, icon] = G.E.wartech[k];
+        const text = { air: 'Bombing sorties from your airbases.', drones: 'Cheap strikes, deadly vs low tech.', cyber: 'Shut down their buildings, trade, growth.', naval: 'Naval assaults hit twice as hard.' }[k];
+        return `<div class="tech ${own ? 'owned' : ''}"><span class="ticon">${Icons.svg(icon, 20)}</span><div class="tt"><b>${U.esc(name)}</b><small>${text}</small></div>
+          ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyWarTech" data-arg="${k}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
       }).join('') + '</div>';
   },
   attack(cell, x, y) {
@@ -307,8 +314,7 @@ const UI = {
     if (t.type === 'own') { b('r-build', 'hammer', 'Build', 'gold'); b('r-auto', 'bolt', 'Auto attack', this.P.autoAttack ? 'good active' : 'good'); b('r-tech', 'flask', 'Tech', 'gold'); return out; }
     const o = t.o, r = G.rel(S.player, o);
     if (r.war) {
-      b('r-attack', 'swords', 'Attack', 'bad');
-      S.takeover === o ? b('r-untake', 'crown', 'Stop take over', 'bad active') : b('r-take', 'crown', 'Take over', 'bad');
+      b('r-methods', 'swords', 'Attack methods', t.sub === 'methods' ? 'bad active' : 'bad');
       b('r-peace', 'whiteflag', 'Ask for peace', 'good');
       return out;
     }
@@ -337,7 +343,19 @@ const UI = {
     U.byId('radial').innerHTML = `<button class="center" ${center} data-act="r-close" data-tip="Close">${Icons.svg('close', 14)}</button>` + btns.map((b, k) => {
       const a = -Math.PI / 2 + (k * 2 * Math.PI) / n;
       return `<button class="rb ${b.cls}" style="left:${Math.round(Math.cos(a) * R)}px;top:${Math.round(Math.sin(a) * R)}px" data-act="${b.act}" data-arg="${b.arg != null ? b.arg : arg}" data-tip="${b.tip}">${Icons.svg(b.icon, 26)}</button>`;
-    }).join('');
+    }).join('') + (t.type === 'country' && t.sub === 'methods' ? this.methodRow(t.o, R) : '');
+  },
+  // Second icon row: the attack methods. Active = gold ring, locked = grey with a lock, cyber shows its cooldown.
+  methodIcon(m) { const w = G.E.wartech; return m === 'ground' ? G.E.unitArt : m === 'naval' ? 'ship' : w[m][1]; },
+  methodName(m) { return m === 'ground' ? 'Ground push' : G.E.wartech[m][0]; },
+  methodRow(o, R) {
+    const P = this.S.player, n = G.METHODS.length, gap = 62;
+    return `<div class="mrow" style="top:${-R - 92}px;left:${-((n - 1) * gap) / 2 - 27}px">` + G.METHODS.map((m) => {
+      const ready = G.methodReady(P, m), on = G.methodOn(o, m);
+      const need = { tech: 'Unlock in Tech', airbase: 'Needs an airbase', port: 'Needs a port', warship: 'Needs a warship', cooldown: 'Recharging' }[ready.need] || '';
+      const cd = m === 'cyber' && ready.need === 'cooldown' ? Math.ceil(G.warOf(P).cyberReady - this.S.time) + 's' : '';
+      return `<button class="mb ${on ? 'on' : ''} ${ready.ok ? '' : 'locked'}" data-act="r-method" data-arg="${o}:${m}" data-tip="${U.esc(this.methodName(m))}${need ? ' · ' + need : ''}">${Icons.svg(this.methodIcon(m), 24)}${!ready.ok && ready.need !== 'cooldown' ? `<i class="lk">${Icons.svg('lock', 11)}</i>` : ''}${cd ? `<i class="cd">${cd}</i>` : ''}</button>`;
+    }).join('') + '</div>';
   },
   closeRadial() { this.menu = null; this.menuFor = 0; this.confirmFor = 0; U.byId('radial').classList.add('hidden'); },
   canAsk(o, kind) {
@@ -370,9 +388,10 @@ const UI = {
     this.on('r-war', (o) => {
       o = +o;
       if (G.rel(P(), o).ally) { this.confirmFor = o; this.renderRadial(); return; }
-      G.declareWar(P(), o); done();
+      G.declareWar(P(), o);
+      if (G.rel(P(), o).war && this.menu) { this.menu.sub = 'methods'; this.radialAt = 0; this.renderRadial(); } else done();
     });
-    this.on('r-warok', (o) => { o = +o; G.cancelAlliance(P(), o); G.declareWar(P(), o); done(); });
+    this.on('r-warok', (o) => { o = +o; G.cancelAlliance(P(), o); G.declareWar(P(), o); this.confirmFor = 0; if (this.menu) { this.menu.sub = 'methods'; this.radialAt = 0; this.renderRadial(); } });
     this.on('r-unally', (o) => { G.cancelAlliance(P(), +o); done(); });
     this.on('r-untrade', (o) => { G.cancelTrade(P(), +o); done(); });
     this.on('r-attack', (o) => {
@@ -381,8 +400,14 @@ const UI = {
       const [x, y] = MapView.cellScreen(cell);
       this.closeRadial(); this.attack(cell, x, y); this.update();
     });
-    this.on('r-take', (o) => { o = +o; const r = G.takeOver(P(), o); if (!r.ok) this.pingAt(o, r.code === 'troops' ? G.E.unitArt : 'close'); done(); });
-    this.on('r-untake', () => { this.S.takeover = 0; done(); });
+    this.on('r-methods', (o) => { if (!this.menu) return; this.menu.sub = this.menu.sub === 'methods' ? null : 'methods'; this.renderRadial(); });
+    this.on('r-method', (arg) => {
+      const [o, m] = arg.split(':'), oi = +o, on = G.methodOn(oi, m);
+      const r = G.setMethod(P(), oi, m, !on, this.menuCell);
+      if (!r.ok) { const el = document.querySelector(`#radial [data-arg="${arg}"]`); const bb = el && el.getBoundingClientRect(); if (bb) this.ping(bb.left + bb.width / 2, bb.top, { tech: 'flask', airbase: 'plane', port: 'anchor', warship: 'ship', gold: 'coin', cooldown: 'clock' }[r.need] || 'close'); }
+      this.radialAt = 0; this.renderRadial(); this.update();
+    });
+    this.on('buyWarTech', (k) => { const r = G.buyWarTech(P(), k); if (r.ok) Sound.play('capture'); this.techDirty = true; this.update(); });
     this.on('r-close', () => this.closeRadial());
     this.on('place', (type) => this.setPlacing(this.placing === type ? null : type));
     this.on('r-build', () => { this.closeRadial(); this.setPanel('build', true); });

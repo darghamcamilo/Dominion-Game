@@ -97,6 +97,7 @@ Object.assign(G, {
         let bb = W.bombardRange * W.bombardRange;
         for (const b of S.buildings) {
           if (b.owner === w.owner || !g.coast[b.cell] || !this.rel(w.owner, b.owner).war) continue;
+          if (b.type === 'port' && this.isPlayer(w.owner) && this.methodOn(b.owner, 'naval')) continue; // naval assault seizes ports instead of sinking them
           const d = ((b.cell % g.cols) + 0.5 - w.x) ** 2 + (((b.cell / g.cols) | 0) + 0.5 - w.y) ** 2;
           if (d < bb) { bb = d; w.btgt = b; }
         }
@@ -112,7 +113,8 @@ Object.assign(G, {
       }
       const b = w.btgt;
       if (b && S.bAt.get(b.cell) === b && b.owner !== w.owner) {
-        b.hp -= W.bombard * navy * (S.C[w.owner].warMode && S.C[w.owner].warMode.naval ? CONFIG.war.naval.bombardBoost : 1);
+        const assault = this.isPlayer(w.owner) && this.methodOn(b.owner, 'naval') ? (this.warTech(S.C[w.owner], 'naval') ? CONFIG.war.naval.bombardBoost : 1.3) : 1;
+        b.hp -= W.bombard * navy * assault;
         w.firing = 3;
         if (S.ticks % 8 === 0 && (this.isPlayer(w.owner) || this.isPlayer(b.owner))) this.event('shell', -1, 'attack', { gx: w.x, gy: w.y, cell: b.cell });
         if (b.hp <= 0) this.wreck(b, w.owner);

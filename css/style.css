@@ -105,7 +105,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 
 /* ---------------------------------------------------------------- tap tag */
 #tag { position: fixed; left: 0; top: 0; z-index: 24; padding: 8px 11px; border-radius: 12px; pointer-events: none; will-change: transform; }
-#tag .dot { pointer-events: auto; }
+#tag, #tag * { pointer-events: none !important; } /* never swallow the second tap of a double tap */
 .tag-h { display: flex; align-items: center; gap: 6px; }
 .tag-h b { font-size: 14.5px; white-space: nowrap; }
 .tag-h .flag .ico { fill: currentColor; stroke: rgba(30,25,20,.75); }
@@ -245,3 +245,14 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .tag-h .bicon { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
 .tag-h .lvl { font-weight: 700; font-size: 12px; background: var(--ink); color: var(--paper); border-radius: 8px; padding: 1px 6px; }
 .rb.dim { filter: grayscale(.6) brightness(.85); }
+
+/* war methods row (above the round menu) */
+.mrow { position: absolute; display: flex; gap: 8px; padding: 6px; border-radius: 40px; background: rgba(30,32,38,.85); box-shadow: 0 6px 16px rgba(0,0,0,.35); animation: rbin .16s ease-out both; }
+.mb { position: relative; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: #cf4538; color: #fff; border: 3px solid #fff; }
+.mb.on { box-shadow: 0 0 0 4px #ffd34d; }
+.mb.locked { background: #8b919a; color: #e4e6ea; }
+.mb .lk { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 50%; background: #22262b; display: grid; place-items: center; border: 2px solid #fff; }
+.mb .cd { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); font: 700 11px var(--font); background: #22262b; color: #fff; border-radius: 8px; padding: 0 5px; }
+#warbar .enemy { display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; border-radius: 10px; background: var(--paper2); }
+#techpanel .tsec { display: flex; justify-content: center; padding: 8px 0 2px; color: var(--bad); border-top: 1px solid var(--line); margin-top: 6px; }
+.tech .ticon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #cf4538; color: #fff; flex: none; }

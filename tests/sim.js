@@ -7,7 +7,7 @@ const ctx = { console, Math, Date, performance: { now: () => Date.now() } };
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 const load = (f) => vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
-['js/config.js', 'data/eras.js', 'js/util.js', 'js/grid.js', 'js/game.js', 'js/buildings.js', 'js/navy.js', 'js/ai.js'].forEach(load);
+['js/config.js', 'data/eras.js', 'js/util.js', 'js/grid.js', 'js/game.js', 'js/buildings.js', 'js/navy.js', 'js/warfare.js', 'js/ai.js'].forEach(load);
 
 const [eraArg = 'all', minArg = '20', diff = 'easy', aiArg = '20'] = process.argv.slice(2);
 const eras = eraArg === 'all' ? vm.runInContext('ERA_ORDER', ctx) : [eraArg];

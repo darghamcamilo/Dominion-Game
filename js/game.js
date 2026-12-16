@@ -121,7 +121,7 @@ const G = {
     this.S = {
       C, owner, D, diffId: opt.difficulty || 'easy', time: 0, ticks: 0, speed: 1, paused: false, player: 1,
       rel: new Map(), attacks: [], ships: [], routes: [], proposals: [], nextProposal: 1, share: 0.3, gameOver: null,
-      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, takeover: 0,
+      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, wars: {}, strikes: [], soft: [],
     };
     for (let c = 0; c < g.N; c++) { const o = owner[c]; if (o > 0) this.gain(C[o], c); }
     for (let c = 0; c < g.N; c++) if (owner[c] > 0) this.updBorder(c);
@@ -203,7 +203,7 @@ const G = {
   // Troops away on attacks and boats count against the cap, so you cannot bank troops by attacking.
   economy(c, dt) {
     const T = CONFIG.troops, max = this.maxTroops(c), total = c.troops + c.away;
-    if (total < max) {
+    if (total < max && !(c.cyberUntil > this.S.time)) { // cyber attack: no troop growth
       const late = !c.ai && this.S.aliveAI <= T.lateGame.alive ? T.lateGame.growth : 1;
       const f = this.bfx(c), B = CONFIG.buildings;
       const rate = T.growth * (1 + c.fx.growth) * (1 + Math.min(B.cap, B.city.growth * f.city + B.factory.growth * f.factory)) * (c.ai ? this.S.D.growth : late * this.S.D.playerGrowth);
@@ -241,7 +241,6 @@ const G = {
     r.war = false; r.truce = S.time + CONFIG.diplomacy.truceSeconds;
     for (const at of S.attacks) if ((at.from === a && at.to === b) || (at.from === b && at.to === a)) { S.C[at.from].troops += at.troops; at.troops = 0; at.dead = true; }
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('peace', this.isPlayer(a) ? b : a, 'peace');
-    if (this.S.takeover && (this.S.takeover === a || this.S.takeover === b) && (this.isPlayer(a) || this.isPlayer(b))) this.S.takeover = 0;
   },
   ally(a, b) {
     const r = this.rel(a, b); if (r.war) return false;
@@ -384,7 +383,7 @@ const G = {
     const B = this.S.C[to];
     const dens = B.troops / Math.max(1, B.weight);
     let cost = Math.max(K.minTileCost, dens * w) * this.def(B) / this.atk(A);
-    cost *= this.defenseMult(B, cell);
+    cost *= this.defenseMult(B, cell) * this.softMult(B, cell);
     // A capital is defended by a real share of the whole army: you need a bigger force there, not just a lucky spearhead.
     if (cell === B.capital) cost = Math.max(cost * K.capitalMult, B.troops * K.capitalArmy * this.def(B) / this.atk(A)) * (B.ai ? 1 : this.S.D.playerCapital);
     return cost;
@@ -422,7 +421,7 @@ const G = {
       if (!A.alive || (at.to > 0 && (!S.C[at.to].alive || !this.rel(at.from, at.to).war))) { if (A.alive) A.troops += at.troops; at.dead = true; continue; }
       // More troops than the defender = faster front (3x rolls through, close fights crawl).
       const ratio = at.to === 0 ? K.neutralSpeed : U.clamp(Math.pow(at.troops / Math.max(1, S.C[at.to].troops), K.ratioExp), K.ratioMin, K.ratioMax);
-      if (at.takeover && at.to > 0) { const cap = S.C[at.to].capital; at.aimI = cap % this.g.cols; at.aimJ = (cap / this.g.cols) | 0; }
+      if (at.takeover && at.to > 0) { const wt = S.wars && S.wars[at.to], cap = wt && wt.target != null ? wt.target : S.C[at.to].capital; at.aimI = cap % this.g.cols; at.aimJ = (cap / this.g.cols) | 0; }
       let n = Math.ceil(K.speed * Math.sqrt(at.cands.length) * (1 + A.fx.speed) * ratio);
       let tries = n * 3;
       while (n > 0 && tries-- > 0 && at.cands.length) {
@@ -560,7 +559,8 @@ const G = {
     const P = S.C[S.player];
     if (P.alive && P.autoAttack && S.ticks % 20 === 0) this.autoAttack(P);
     if (S.ticks % 30 === 0) this.updateLabels();
-    if (S.ticks % 10 === 5) this.takeoverTick();
+    this.warfareTick();
+    this.strikesTick(dt);
     if (S.ticks % 10 === 0) {
       this.blockadeTick();
       for (const c of S.C) if (c && c.alive) c.coastArr = c.coast.size ? [...c.coast] : [];
@@ -618,38 +618,6 @@ const G = {
     for (const s of S.ships) if (s.owner === l) s.dead = true;
     for (const c of S.C) if (c && c.i !== l) { const r = this.rel(l, c.i); r.war = false; r.ally = false; }
     S.proposals = S.proposals.filter((p) => p.from !== l);
-    if (S.takeover === l) S.takeover = 0;
-  },
-  // Take over: commit troops straight at the capital and keep feeding the attack until the country falls.
-  takeOver(i, o) {
-    const S = this.S, T = S.C[o];
-    if (!T || !T.alive || o === i) return { ok: false, code: 'no' };
-    if (this.rel(i, o).ally) this.cancelAlliance(i, o);
-    if (!this.rel(i, o).war && !this.declareWar(i, o)) return { ok: false, code: 'no' };
-    if (this.isPlayer(i)) S.takeover = o;
-    return this.pushTakeover(i, o);
-  },
-  pushTakeover(i, o) {
-    const S = this.S, A = S.C[i], T = S.C[o];
-    const troops = this.sendTroops(i, S.share);
-    if (troops < CONFIG.attack.minTroops) return { ok: false, code: 'troops' };
-    if (this.landReach(i, T.capital, o, 400000)) {
-      this.landAttack(i, o, troops, T.capital);
-      const at = S.attacks.find((x) => x.from === i && x.to === o && !x.dead && x.landing < 0);
-      if (at) at.takeover = true;
-      return { ok: true, mode: 'land' };
-    }
-    if (S.ships.some((s) => s.kind === 'boat' && s.owner === i && s.takeover)) return { ok: true, mode: 'boat' };
-    const r = this.launchBoat(i, T.capital, troops);
-    if (r.ok) { const b = S.ships[S.ships.length - 1]; b.takeover = true; }
-    return r;
-  },
-  takeoverTick() {
-    const S = this.S, o = S.takeover, P = S.C[S.player];
-    if (!o) return;
-    if (!S.C[o].alive || !this.rel(S.player, o).war || !P.alive) { S.takeover = 0; return; }
-    const live = S.attacks.find((x) => x.from === S.player && x.to === o && !x.dead && x.takeover);
-    if ((!live || live.troops < P.troops * 0.1) && P.troops > this.maxTroops(P) * 0.2) this.pushTakeover(S.player, o);
   },
   autoAttack(P) {
     const S = this.S;

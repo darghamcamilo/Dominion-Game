@@ -4,6 +4,7 @@
   window.ERAS = {
     ancient: {
       id: 'ancient',
+      wartech: { air: ['Fire Catapults', 'stone'], drones: ['Archer Volleys', 'arrow'], cyber: ['Spies & Saboteurs', 'eye'], naval: ['Quinqueremes', 'ship'] },
       bnames: { city: 'City', factory: 'Workshop', port: 'Harbor', airbase: 'Siege Camp', defense: 'Fort' }, name: 'Ancient World', year: 100, yearLabel: '100 AD', theme: 'parchment',
       blurb: 'Rome at its height, Han China, Parthia and the Kushans. Most of the world is open land.',
       troops: 'Warriors', unitArt: 'spear', shipArt: 'galley',
@@ -30,6 +31,7 @@
     },
     napoleon: {
       id: 'napoleon',
+      wartech: { air: ['Congreve Rockets', 'rocket'], drones: ['Sharpshooter Raids', 'arrow'], cyber: ['Spy Network', 'eye'], naval: ['First-Rate Ships', 'ship'] },
       bnames: { city: 'City', factory: 'Manufactory', port: 'Port', airbase: 'Balloon Field', defense: 'Redoubt' }, name: 'Napoleonic Wars', year: 1805, yearLabel: '1805', theme: 'parchment',
       blurb: 'The Third Coalition forms against Napoleon. Empires span the oceans.',
       troops: 'Soldiers', unitArt: 'musket', shipArt: 'sail',
@@ -57,6 +59,7 @@
     },
     greatwar: {
       id: 'greatwar',
+      wartech: { air: ['Biplane Bombers', 'plane'], drones: ['Stormtrooper Raids', 'arrow'], cyber: ['Codebreakers', 'eye'], naval: ['Dreadnought Battleships', 'ship'] },
       bnames: { city: 'City', factory: 'Factory', port: 'Port', airbase: 'Airfield', defense: 'Bunker' }, name: 'World War I', year: 1914, yearLabel: '1914', theme: 'sepia',
       blurb: 'Sarajevo, June 1914. Empires armed to the teeth, one spark from war.',
       troops: 'Infantry', unitArt: 'helmet', shipArt: 'steam',
@@ -81,6 +84,7 @@
     },
     ww2: {
       id: 'ww2',
+      wartech: { air: ['Bomber Wings', 'plane'], drones: ['Commando Raids', 'arrow'], cyber: ['Enigma Codebreaking', 'eye'], naval: ['Battleships', 'ship'] },
       bnames: { city: 'City', factory: 'Factory', port: 'Port', airbase: 'Airbase', defense: 'Defense Post' }, name: 'World War II', year: 1939, yearLabel: '1939', theme: 'sepia',
       blurb: 'September 1939. Blitzkrieg, carriers and bombers. The whole world will be drawn in.',
       troops: 'Troops', unitArt: 'helmet', shipArt: 'steam',
@@ -106,6 +110,7 @@
     },
     coldwar: {
       id: 'coldwar',
+      wartech: { air: ['Jet Strike Wings', 'plane'], drones: ['Guided Missiles', 'missile'], cyber: ['Electronic Warfare', 'chip'], naval: ['Missile Cruisers', 'ship'] },
       bnames: { city: 'City', factory: 'Factory', port: 'Naval Base', airbase: 'Air Force Base', defense: 'Defense Post' }, name: 'Cold War', year: 1962, yearLabel: '1962', theme: 'cold',
       blurb: 'October 1962. Two superpowers, two blocs, and a world of newly free states.',
       troops: 'Troops', unitArt: 'tank', shipArt: 'modern',
@@ -129,6 +134,7 @@
     },
     modern: {
       id: 'modern',
+      wartech: { air: ['Stealth Bombers', 'plane'], drones: ['Strike Drones', 'drone'], cyber: ['Cyber Attack', 'chip'], naval: ['Carrier Groups', 'ship'] },
       bnames: { city: 'City', factory: 'Factory', port: 'Port', airbase: 'Airbase', defense: 'Defense Post' }, name: 'Modern Day', year: 2026, yearLabel: '2026', theme: 'modern',
       blurb: 'Today. Drones over every front, trade as a weapon, and every border on the table.',
       troops: 'Troops', unitArt: 'drone', shipArt: 'modern',

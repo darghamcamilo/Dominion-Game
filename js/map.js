@@ -327,8 +327,10 @@ const MapView = {
     ctx.drawImage(this.tlayer, 0, 0);
     ctx.setTransform(d, 0, 0, d, 0, 0);
     this.drawRoutes(ctx);
+    this.drawWarfare(ctx);
     this.drawBuildings(ctx);
     this.drawShips(ctx);
+    this.drawStrikes(ctx);
     this.drawLabels(ctx);
     this.dirty = false;
     this.drawEffects(ctx);
@@ -464,6 +466,62 @@ const MapView = {
       // placement hint: highlight your own spots that are free
     }
   },
+  // Under the units: softened (bombed) zones and the cyber glitch over a hacked country.
+  drawWarfare(ctx) {
+    const S = G.S, g = G.g, now = S.time;
+    if (S.soft && S.soft.length) {
+      ctx.save(); ctx.setLineDash([6, 5]); ctx.lineWidth = 2;
+      for (const z of S.soft) {
+        if (z.until <= now) continue;
+        const [x, y] = this.cellScreen(z.cell), r = z.r * g.cs * this.view.scale;
+        ctx.strokeStyle = 'rgba(207,69,56,.85)'; ctx.fillStyle = 'rgba(207,69,56,.10)';
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    for (const c of S.C) {
+      if (!c || !c.alive || !(c.cyberUntil > now)) continue;
+      if (!c._gl || c._glT < performance.now() - 1000) { c._gl = [...c.border]; c._glT = performance.now(); }
+      const cells = c._gl, n = Math.min(90, cells.length);
+      for (let k = 0; k < n; k++) {
+        const cell = cells[(Math.random() * cells.length) | 0], [x, y] = this.cellScreen(cell);
+        if (x < 0 || y < 0 || x > this.w || y > this.h) continue;
+        ctx.fillStyle = Math.random() < 0.5 ? 'rgba(57,255,136,.75)' : 'rgba(255,60,200,.65)';
+        ctx.fillRect(x - 6 + Math.random() * 6, y, 4 + Math.random() * 14, 2 + Math.random() * 3);
+      }
+      const [lx, ly] = this.cellScreen(c.label.c);
+      ctx.save(); ctx.globalAlpha = 0.85; ctx.fillStyle = '#39ff88';
+      for (let k = 0; k < 6; k++) ctx.fillRect(lx - 60 + Math.random() * 120, ly - 20 + Math.random() * 40, 10 + Math.random() * 40, 2);
+      ctx.restore();
+    }
+  },
+  // Strikes in flight (era art: stones, rockets or planes; arrows, missiles or drones) and their blasts.
+  drawStrikes(ctx) {
+    const S = G.S; if (!S.strikes || !S.strikes.length) return;
+    const z = this.view.scale / this.fit, sz = U.clamp(5 + z * 1.2, 6, 14);
+    for (const s of S.strikes) {
+      const [fx, fy] = this.cellScreen(s.from), [tx, ty] = this.cellScreen(s.cell), ang = Math.atan2(ty - fy, tx - fx);
+      const art = G.E.wartech[s.kind][1], color = S.C[s.owner].color;
+      if (!s.hit) {
+        const p = Math.min(1, s.t / s.dur), n = Math.min(s.n, s.kind === 'air' ? 6 : 12);
+        for (let k = 0; k < n; k++) {
+          const pk = U.clamp(p - k * 0.025, 0, 1), side = (k - (n - 1) / 2) * (s.kind === 'air' ? sz * 1.6 : sz * 0.8);
+          let x = fx + (tx - fx) * pk - Math.sin(ang) * side * (1 - pk * 0.6), y = fy + (ty - fy) * pk + Math.cos(ang) * side * (1 - pk * 0.6);
+          if (art === 'stone' || art === 'arrow') y -= Math.sin(pk * Math.PI) * 40; // ballistic arc
+          if (art === 'drone') { x += Math.sin(performance.now() / 90 + k) * 3; y += Math.cos(performance.now() / 110 + k) * 3; }
+          Draw.strike(ctx, x, y, ang, s.kind === 'air' ? sz : sz * 0.6, art, color);
+        }
+      } else {
+        const q = (s.t - s.dur) / 8, r = (8 + q * 26) * (s.kind === 'air' ? 1.4 : 1);
+        ctx.save(); ctx.globalAlpha = Math.max(0, 1 - q);
+        ctx.fillStyle = '#ff7a2f'; ctx.beginPath(); ctx.arc(tx, ty, r, 0, 7); ctx.fill();
+        ctx.fillStyle = '#ffd34d'; ctx.beginPath(); ctx.arc(tx, ty, r * 0.5, 0, 7); ctx.fill();
+        if (s.killed > 0) this.text(ctx, '−' + U.num(s.killed), tx, ty - r - 8, 14, '#9c2a1f', 'rgba(255,255,255,.95)', 700);
+        ctx.restore();
+      }
+    }
+    this.dirty = true;
+  },
   drawLabels(ctx) {
     const S = G.S, T = this.T, g = G.g, px = g.cs * this.view.scale;
     for (const c of S.C) {
@@ -542,6 +600,18 @@ const Ships = {
 
 // Small canvas drawings for map animations and buildings.
 const Draw = {
+  strike(ctx, x, y, ang, s, art, color) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(20,20,20,.85)'; ctx.lineWidth = Math.max(1, s * 0.15); ctx.fillStyle = color;
+    ctx.beginPath();
+    if (art === 'plane') { ctx.moveTo(s, 0); ctx.lineTo(-s * 0.6, -s * 0.15); ctx.lineTo(-s * 0.2, -s * 0.9); ctx.lineTo(-s * 0.45, -s * 0.9); ctx.lineTo(-s * 0.8, -s * 0.15); ctx.lineTo(-s, -s * 0.15); ctx.lineTo(-s * 1.1, -s * 0.45); ctx.lineTo(-s * 1.2, 0); ctx.lineTo(-s * 1.1, s * 0.45); ctx.lineTo(-s, s * 0.15); ctx.lineTo(-s * 0.8, s * 0.15); ctx.lineTo(-s * 0.45, s * 0.9); ctx.lineTo(-s * 0.2, s * 0.9); ctx.lineTo(-s * 0.6, s * 0.15); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+    else if (art === 'stone') { ctx.fillStyle = '#ff9a3c'; ctx.moveTo(-s * 1.6, 0); ctx.lineTo(-s * 0.3, -s * 0.35); ctx.lineTo(-s * 0.3, s * 0.35); ctx.fill(); ctx.beginPath(); ctx.fillStyle = '#5a4a3a'; ctx.arc(0, 0, s * 0.45, 0, 7); ctx.fill(); ctx.stroke(); }
+    else if (art === 'rocket') { ctx.fillStyle = '#ffcf4a'; ctx.moveTo(-s * 1.8, 0); ctx.lineTo(-s * 0.6, -s * 0.25); ctx.lineTo(-s * 0.6, s * 0.25); ctx.fill(); ctx.beginPath(); ctx.fillStyle = color; ctx.rect(-s * 0.6, -s * 0.18, s * 1.3, s * 0.36); ctx.fill(); ctx.stroke(); }
+    else if (art === 'arrow') { ctx.moveTo(-s, 0); ctx.lineTo(s, 0); ctx.moveTo(s * 0.5, -s * 0.35); ctx.lineTo(s, 0); ctx.lineTo(s * 0.5, s * 0.35); ctx.strokeStyle = '#3b2f22'; ctx.lineWidth = Math.max(1.2, s * 0.2); ctx.stroke(); }
+    else if (art === 'missile') { ctx.fillStyle = '#ff9a3c'; ctx.moveTo(-s * 1.5, 0); ctx.lineTo(-s * 0.7, -s * 0.2); ctx.lineTo(-s * 0.7, s * 0.2); ctx.fill(); ctx.beginPath(); ctx.fillStyle = '#d9dde2'; ctx.moveTo(s, 0); ctx.lineTo(s * 0.5, -s * 0.2); ctx.lineTo(-s * 0.7, -s * 0.2); ctx.lineTo(-s * 0.7, s * 0.2); ctx.lineTo(s * 0.5, s * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+    else { ctx.rotate(-ang); ctx.moveTo(-s, -s); ctx.lineTo(s, s); ctx.moveTo(s, -s); ctx.lineTo(-s, s); ctx.stroke(); ctx.fillStyle = color; for (const [a, b] of [[-s, -s], [s, s], [s, -s], [-s, s]]) { ctx.beginPath(); ctx.arc(a, b, s * 0.4, 0, 7); ctx.fill(); ctx.stroke(); } }
+    ctx.restore();
+  },
   building(ctx, x, y, r, type, color, level, capital, off, blockaded) {
     ctx.save();
     ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill();

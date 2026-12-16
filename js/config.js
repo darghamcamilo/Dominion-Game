@@ -36,7 +36,7 @@ const CONFIG = {
     speed: 0.3,                      // tiles taken per tick = speed * sqrt(frontier) * troop-ratio factor
     neutralSpeed: 1.4,               // empty land is grabbed faster
     clickBias: 0.04,                 // how strongly an attack pushes toward the tile you tapped
-    takeoverBias: 0.6,               // Take over: how hard the attack drives straight at the capital
+    takeoverBias: 0.6,               // a Ground war push drives this hard toward its target area
     ratioExp: 0.8, ratioMin: 0.3, ratioMax: 3, // front speed = (your attack / their troops)^0.8, clamped: 3x troops rolls through
     conscript: 0.05,                 // each enemy tile you take adds this share of its troop value to your army at once
     conscriptNeutral: 0.08,          // same for empty land
@@ -90,6 +90,15 @@ const CONFIG = {
     port: { cost: 2500 },
     airbase: { cost: 5000, planes: 3 },
     defense: { cost: 1500, radius: 8, mult: 1.8, perLevel: 0.25 },
+  },
+
+  // War methods (Step 8). Unlock price = unlock + unlockIncome seconds of your gold income.
+  war: {
+    unlock: { air: 8000, drones: 6000, cyber: 10000, naval: 9000 }, unlockIncome: 30,
+    air: { every: 6, cost: 500, killShare: 0.04, buildingDmg: 35, radius: 7, soften: 0.5, softenSec: 20, speed: 6 },
+    drones: { every: 3, cost: 150, swarm: 8, killShare: 0.012, techEdge: 0.3, buildingDmg: 15, radius: 4, speed: 4 },
+    cyber: { cost: 2000, duration: 25, cooldown: 60 },
+    naval: { every: 2, coastKill: 0.004, portRange: 3, captureSec: 10, beachhead: 4, battleship: 2, bombardBoost: 2 },
   },
 
   // Tech: same 8 effects in every era, only the names change (data/eras.js).

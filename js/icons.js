@@ -65,6 +65,12 @@ const Icons = {
     factory: '<path d="M3 20.5V11l5 3v-3l5 3v-3l5 3V4.5h3v16z"/><path d="M7 17.5h2M12 17.5h2"/>',
     arrowup: '<path d="M12 19.5v-14M6.5 11L12 5.5l5.5 5.5"/>',
     train: '<rect x="5" y="4" width="14" height="13" rx="3"/><path d="M5 11h14M8.5 20.5l1.5-3.5M15.5 20.5L14 17"/><circle cx="9" cy="14" r=".8"/><circle cx="15" cy="14" r=".8"/>',
+    stone: '<circle cx="12" cy="13" r="6.5"/><path d="M9 10.5l2 1.5M13.5 15l1.5.5M5 6l3 3M8 4l1.5 3.5"/>',
+    rocket: '<path d="M5 19l3-6 6-6c2-2 4.5-2.5 5.5-2.5 0 1-.5 3.5-2.5 5.5l-6 6z"/><path d="M8 13l3 3M5 19l-1.5 1.5M9 16l-2 2"/>',
+    arrow: '<path d="M4 20L18 6M13 5.5h5.5V11M4 15l3 .5M8 20l-.5-3"/>',
+    missile: '<path d="M4.5 19.5l11-11M15.5 8.5l4-4-.5 4.5zM7 21l-.5-3.5L3 17M10.5 13.5l2 2"/>',
+    chip: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/>',
+    lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
     pin: '<path d="M12 21s-6.5-6.3-6.5-11a6.5 6.5 0 0 1 13 0c0 4.7-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
   },
   svg(name, size = 18, cls = '') {
