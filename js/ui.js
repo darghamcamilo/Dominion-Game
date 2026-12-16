@@ -237,14 +237,14 @@ UI.tab({
   render() {
     const P = G.P, b = P.lastBudget || G.budget(P);
     const names = { tax: 'Taxes', defense: 'Defense budget', trade: 'Trade deals', tribute: 'Tribute in', territories: 'Territories',
-      army: 'Army upkeep', navy: 'Navy upkeep', supply: 'War supply', interest: 'Debt interest', tributeOut: 'Tribute out', reparations: 'Reparations', reparationsIn: 'Reparations in', building: 'Shipyards', blockade: 'Blockade losses', warDamage: 'Bombing & sabotage' };
+      army: 'Army upkeep', navy: 'Navy upkeep', supply: 'War supply', interest: 'Debt interest', tributeOut: 'Tribute out', reparations: 'Reparations', reparationsIn: 'Reparations in', building: 'Shipyards', blockade: 'Blockade losses', warDamage: 'Bombing & sabotage', ...(UI.budgetNames || {}) };
     const rows = (o, sign) => Object.entries(o).filter(([, v]) => Math.abs(v) > 1e-9).map(([k, v]) =>
       `<tr><td>${names[k] || k}</td><td class="${sign}">${sign === 'neg' ? '−' : '+'}${U.money(v)}</td><td class="dim">${U.money(v * 365)}/yr</td></tr>`).join('');
     let html = UI.section('Daily budget', `<table class="budget">${rows(b.rev, 'pos')}${rows(b.exp, 'neg')}
       <tr class="total"><td>Net</td><td class="${b.net < 0 ? 'neg' : 'pos'}">${U.signed(b.net, U.money)}</td><td class="dim">${U.money(b.net * 365)}/yr</td></tr></table>
       <p class="hint">Tax multipliers: government ×${b.mult.government.toFixed(2)}, stability ×${b.mult.stability.toFixed(2)}${b.mult.tech > 1 ? `, tech ×${b.mult.tech.toFixed(2)}` : ''}.</p>`, 'coin');
     const parts = P.stabParts || {};
-    const pn = { base: 'Government base', weariness: 'War weariness', debt: 'Debt', food: 'Food shortage', occupation: 'Occupation', transition: 'Regime change', events: 'Events', unrest: 'Unrest in conquests' };
+    const pn = { base: 'Government base', weariness: 'War weariness', debt: 'Debt', food: 'Food shortage', occupation: 'Occupation', transition: 'Regime change', events: 'Events', unrest: 'Unrest in conquests', ...(UI.stabNames || {}) };
     html += UI.section('Stability', `<div class="big">${Math.round(P.stability)}% <small>→ ${Math.round(P.stabTarget || 0)}%</small></div>` +
       UI.kv(Object.entries(parts).map(([k, v]) => [pn[k] || k, `<span class="${v < 0 ? 'neg' : ''}">${v >= 0 && k !== 'base' ? '+' : ''}${Math.round(v)}</span>`])), 'heart');
     const queued = U.sum(P.training, (t) => t.amt), max = G.maxTroops(P);
