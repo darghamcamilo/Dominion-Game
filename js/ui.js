@@ -52,9 +52,9 @@ const UI = {
     if (!G.S) return;
     const P = G.P, b = P.lastBudget || G.budget(P), S = G.S;
     const stat = (icon, label, val, cls = '', tip = '') => `<div class="stat ${cls}" title="${U.esc(tip)}">${Icons.svg(icon, 18)}<div><small>${label}</small><b>${val}</b></div></div>`;
-    const speedBtn = (v) => `<button class="spd ${!S.paused && S.speed === v ? 'on' : ''}" data-act="speed" data-arg="${v}" title="${v}x speed (key ${[1, 2, 4].indexOf(v) + 1})">${'›'.repeat([1, 2, 4].indexOf(v) + 1)}</button>`;
+    const speedBtn = (v) => `<button class="spd ${!S.paused && S.speed === v ? 'on' : ''}" data-act="speed" data-arg="${v}" title="${v}x speed (key ${[1, 2, 4].indexOf(v) + 1})">${Icons.svg(['play', 'ff2', 'ff3'][[1, 2, 4].indexOf(v)], 15)}</button>`;
     const netTip = 'Daily revenue ' + U.money(b.revenue) + ' / expenses ' + U.money(b.expense);
-    U.byId('topbar').innerHTML = `
+    this.patch(U.byId('topbar'), `
       <div class="brand"><span class="crest">${Icons.svg('crown', 20)}</span><div><b>DOMINION</b><small>${U.esc(G.E.name)}</small></div></div>
       <button class="realm-chip" data-act="focusPlayer"><i style="background:${P.color}"></i>${U.esc(P.name)}<small>${U.esc(G.govName(P.gov))}</small></button>
       <div class="stats">
@@ -71,7 +71,7 @@ const UI = {
           ${speedBtn(1)}${speedBtn(2)}${speedBtn(4)}
         </div>
       </div>
-      <button class="iconbtn" data-act="openMenu" title="Save, load and settings">${Icons.svg('gear', 20)}</button>`;
+      <button class="iconbtn" data-act="openMenu" title="Save, load and settings">${Icons.svg('gear', 20)}</button>`);
   },
   renderDock() {
     U.byId('dock').innerHTML = this.tabs.filter((t) => !t.hidden || !t.hidden()).map((t) => {
@@ -80,13 +80,23 @@ const UI = {
         ${Icons.svg(t.icon, 22)}<span>${t.short || t.label}</span>${badge ? `<em>${badge}</em>` : ''}</button>`;
     }).join('');
   },
+  // Replace only the children whose markup changed, so buttons keep their hover and press states between refreshes.
+  patch(el, html) {
+    const t = document.createElement('template'); t.innerHTML = html.trim();
+    const next = [...t.content.childNodes], prev = [...el.childNodes];
+    if (next.length !== prev.length) { el.replaceChildren(...next); return; }
+    next.forEach((n, k) => { const o = prev[k]; if (o.nodeType !== n.nodeType || (o.outerHTML || o.textContent) !== (n.outerHTML || n.textContent)) o.replaceWith(n); });
+  },
   renderPanel(force) {
     if (!G.S) return;
     const panel = U.byId('panel');
     if (!force && (this.interacting || panel.contains(document.activeElement) && document.activeElement.matches('input,select'))) return;
     const t = this.tabs.find((x) => x.id === this.active) || this.tabs[0];
     const scroll = U.byId('panel-body') ? U.byId('panel-body').scrollTop : 0;
-    panel.innerHTML = `<div class="panel-head">${Icons.svg(t.icon, 20)}<h2>${t.title ? t.title() : t.label}</h2></div><div id="panel-body" class="panel-body">${t.render()}</div>`;
+    const html = `<div class="panel-head">${Icons.svg(t.icon, 20)}<h2>${t.title ? t.title() : t.label}</h2></div><div id="panel-body" class="panel-body${force ? ' fresh' : ''}">${t.render()}</div>`;
+    // the periodic refresh only touches the DOM when something changed (keeps hover states and avoids flicker)
+    if (!force && panel._html === html.replace(' fresh', '')) return;
+    panel.innerHTML = html; panel._html = html.replace(' fresh', '');
     if (!force) U.byId('panel-body').scrollTop = scroll;
   },
   renderMapCtl() {
