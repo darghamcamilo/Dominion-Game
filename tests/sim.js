@@ -7,7 +7,7 @@ const ctx = { console, Math, Date, performance: { now: () => Date.now() } };
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 const load = (f) => vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
-['js/config.js', 'data/eras.js', 'js/util.js', 'js/grid.js', 'js/game.js', 'js/ai.js'].forEach(load);
+['js/config.js', 'data/eras.js', 'js/util.js', 'js/grid.js', 'js/game.js', 'js/buildings.js', 'js/navy.js', 'js/warfare.js', 'js/ai.js'].forEach(load);
 
 const [eraArg = 'all', minArg = '20', diff = 'easy', aiArg = '20'] = process.argv.slice(2);
 const eras = eraArg === 'all' ? vm.runInContext('ERA_ORDER', ctx) : [eraArg];
@@ -27,9 +27,9 @@ for (const era of eras) {
     const ticks = ${+minArg} * 600;
     for (let t = 0; t < ticks && !(S.gameOver && !S.gameOver.watch); t++) {
       const a = Date.now(); G.tick(); worst = Math.max(worst, Date.now() - a);
-      for (const p of S.proposals) G.answer(p.id, true);
+      for (const p of S.proposals) G.answer(p.id, p.kind !== 'peace' || P.troops < G.maxTroops(P) * 0.3);
       if (t % 20 === 0 && P.alive) {
-        // scripted player: buy the cheapest tech, then warships, and pick fights it can win
+        // scripted player: buy the cheapest tech, then warships, pick fights it can win (ground push) and annex at 100%
         const g0 = P.gold;
         for (let k = 0; k < CONFIG.tech.length; k++) if (!P.techs[k] && P.gold >= G.techCost(P, k)) G.buyTech(P.i, k);
         if (P.coast.size && P.gold > G.warshipCost(P) * 2) G.buildWarship(P.i);
@@ -37,8 +37,10 @@ for (const era of eras) {
         if (S.time > 120 && !G.atWar(P.i).length && P.troops > G.maxTroops(P) * 0.6) {
           let best = null, bs = 0;
           for (const [o] of G.contacts(P.i)) if (o > 0) { const s = P.troops / Math.max(1, S.C[o].troops); if (s > bs && s > 1.5 && !G.rel(P.i, o).ally) { bs = s; best = o; } }
-          if (best) G.declareWar(P.i, best);
+          if (best) G.setMethod(P.i, best, 'ground', true); // declares war and pushes at their capital
         }
+        // a country can only be taken by Annex at 100% control
+        for (const e of G.atWar(P.i)) if (G.canAnnex(P.i, e)) G.annexWar(P.i, e);
       }
       if (t % 3000 === 0 && t) log.push(Math.round(S.time / 60) + 'm:' + U.num(P.gold) + 'g(+' + Math.round(P.goldRate) + '/s)/' + Math.round(100 * P.tiles / G.landTotal) + '%');
     }

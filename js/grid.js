@@ -87,14 +87,42 @@ const Grid = {
     return out;
   },
 
+  // Turn a staircase BFS path into natural straight runs: keep the farthest point that is still in direct line over
+  // passable tiles, then re-fill the straight segments tile by tile (so movement along the path stays smooth).
+  straighten(g, path, land) {
+    if (!path || path.length < 3) return path;
+    const cols = g.cols, pass = (c) => (land ? g.region[c] >= 0 : g.region[c] < 0);
+    const xy = (c) => [c % cols, (c / cols) | 0];
+    const clear = (a, b) => {
+      const [ax, ay] = xy(a), [bx, by] = xy(b), n = Math.ceil(Math.max(Math.abs(bx - ax), Math.abs(by - ay)) * 2);
+      for (let k = 1; k < n; k++) { const t = k / n; if (!pass(Math.round(ay + (by - ay) * t) * cols + Math.round(ax + (bx - ax) * t))) return false; }
+      return true;
+    };
+    const keys = [path[0]];
+    for (let i = 0; i < path.length - 1;) {
+      let j = Math.min(path.length - 1, i + 300);
+      while (j > i + 1 && !clear(path[i], path[j])) j -= Math.max(1, (j - i) >> 3);
+      keys.push(path[j]); i = j;
+    }
+    const out = [keys[0]];
+    for (let k = 1; k < keys.length; k++) {
+      const [ax, ay] = xy(keys[k - 1]), [bx, by] = xy(keys[k]), n = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+      for (let s = 1; s <= n; s++) { const c = Math.round(ay + (by - ay) * s / n) * cols + Math.round(ax + (bx - ax) * s / n); if (c !== out[out.length - 1]) out.push(c); }
+    }
+    return out;
+  },
+  // Breadth-first search over land (any owner) for rail lines. Same contract as waterPath.
+  landPath(g, sources, goal, maxSteps) { return this.search(g, sources, goal, maxSteps, true); },
   // Breadth-first search over water from `sources` until goal(cell) is true. Returns the path
   // goal -> ... -> source (so a boat sails it in that order), or null. 8-way moves, no corner cutting.
-  waterPath(g, sources, goal, maxSteps) {
+  waterPath(g, sources, goal, maxSteps) { return this.search(g, sources, goal, maxSteps, false); },
+  search(g, sources, goal, maxSteps, land) {
     const { cols, rows, region, prev, seen, dist, queue } = g;
+    const blocked = (c) => (land ? region[c] < 0 : region[c] >= 0);
     const st = ++g.stamp;
     let head = 0, tail = 0;
     for (const s of sources) {
-      if (region[s] >= 0 || seen[s] === st) continue;
+      if (blocked(s) || seen[s] === st) continue;
       seen[s] = st; prev[s] = -1; dist[s] = 0; queue[tail++] = s;
     }
     const lim = Math.min(maxSteps || 60000, 65000);
@@ -113,8 +141,8 @@ const Grid = {
           if (!di && !dj) continue;
           const ii = i + di; if (ii < 0 || ii >= cols) continue;
           const n = jj * cols + ii;
-          if (region[n] >= 0 || seen[n] === st) continue;
-          if (di && dj && region[j * cols + ii] >= 0 && region[jj * cols + i] >= 0) continue;
+          if (blocked(n) || seen[n] === st) continue;
+          if (di && dj && blocked(j * cols + ii) && blocked(jj * cols + i)) continue;
           seen[n] = st; prev[n] = c; dist[n] = dist[c] + 1; queue[tail++] = n;
         }
       }

@@ -4,6 +4,9 @@ const CONFIG = {
   tickMs: 100,                       // one simulation tick = 0.1 game seconds
   maxTicksPerFrame: 8,
   speeds: [1, 2, 4, 8],
+  // Gestures: two taps within doubleMs and doublePx = double tap; moving more than the slop = pan, not a tap.
+  autosaveMs: 60000,
+  input: { doubleMs: 300, doublePx: 20, longMs: 500, mouseSlop: 6, touchSlop: 10 },
 
   troops: {
     base: 2500,                      // every country can hold at least this many
@@ -33,7 +36,7 @@ const CONFIG = {
     speed: 0.3,                      // tiles taken per tick = speed * sqrt(frontier) * troop-ratio factor
     neutralSpeed: 1.4,               // empty land is grabbed faster
     clickBias: 0.04,                 // how strongly an attack pushes toward the tile you tapped
-    takeoverBias: 0.6,               // Take over: how hard the attack drives straight at the capital
+    takeoverBias: 0.6,               // a Ground war push drives this hard toward its target area
     ratioExp: 0.8, ratioMin: 0.3, ratioMax: 3, // front speed = (your attack / their troops)^0.8, clamped: 3x troops rolls through
     conscript: 0.05,                 // each enemy tile you take adds this share of its troop value to your army at once
     conscriptNeutral: 0.08,          // same for empty land
@@ -52,14 +55,19 @@ const CONFIG = {
     sight: 22,                       // spots enemy ships this far away
     speed: 1.4,
     patrolRadius: 70,
+    leash: 30,                       // a warship with orders chases enemies only this far from its spot
+    bombardRange: 8, bombard: 1.2,   // shells enemy coastal buildings within 8 tiles (building hp 100)
+    blockadeRange: 6,                // an enemy warship this close blockades a port
+    cargoMult: 3,                    // a captured trade ship pays 3 deliveries' worth of gold
+    routeRebuild: 60,                // the victim's route is cut for this many seconds
   },
   trade: {
-    interval: 10,                    // a trade ship leaves every N seconds per route
-    payout: 2.2,                     // gold per arrival = payout * routeLength^0.8 (both sides)
+    interval: 4,                     // a trade boat or train leaves every N seconds per route (alternating ends)
+    payout: 0.9,                     // gold per arrival = payout * routeLength^0.8 (both sides)
+    trainSpeed: 1.6,                 // land tiles per tick
     lengthExp: 0.8,
     shipSpeed: 2,
     shipHp: 15,
-    maxRoutes: 10,
   },
   diplomacy: {
     truceSeconds: 60,                // after peace an AI won't restart that war for this long (you can attack any time)
@@ -67,12 +75,39 @@ const CONFIG = {
     proposalSeconds: 15,             // AI offer bubbles disappear after this long
     maxVisibleProposals: 3,
     distrustSeconds: 180,            // after you break an alliance, nearby AIs refuse your offers this long
-    giftShare: 0.2,                  // Gift sends this share of your gold
-    embargoSeconds: 300,
   },
   // Taking a capital annexes the whole country. Countries cut down to a scrap (mergeTiles or mergeShare of their start) are annexed too.
   // Conquest bonus = eliminationBonus + their gold + bonusSeconds of your income.
   conquest: { eliminationBonus: 3000, bonusSeconds: 20, mergeTiles: 12, mergeShare: 0.03 },
+  // Control % of an enemy at war with you. Cities and the capital count most. 100% unlocks Annex.
+  control: {
+    weights: { capital: 30, city: 12, port: 5, factory: 5, airbase: 3, defense: 2 },
+    landWeight: 0.3,     // 30% of control is land, 70% is the buildings it had when the war began
+    landGoal: 0.5,       // taking half its land counts as full land control
+    decay: 0.01,         // after peace control fades by 1 point per second
+    annexBonus: 5000, annexSeconds: 30,
+  },
+
+  // Buildings. Effects are per level and stack; each city/factory bonus is capped at +150%.
+  buildings: {
+    costGrowth: 0.15,                // each one you own of a type makes the next 15% dearer
+    upgradeMult: 0.8, maxLevel: 5, minSpacing: 4, hp: 100, cap: 1.5,
+    startCityTiles: 1500, startCitiesMax: 3, // every country starts with a capital city, a port, and a city per 1500 tiles (max 3)
+    city: { cost: 3000, troops: 0.06, gold: 0.08, growth: 0.05 },
+    factory: { cost: 4000, growth: 0.08, trainEvery: 5, payout: 1.2 },
+    port: { cost: 2500 },
+    airbase: { cost: 5000, planes: 3 },
+    defense: { cost: 1500, radius: 8, mult: 1.8, perLevel: 0.25 },
+  },
+
+  // War methods (Step 8). Unlock price = unlock + unlockIncome seconds of your gold income.
+  war: {
+    unlock: { air: 8000, drones: 6000, cyber: 10000, naval: 9000 }, unlockIncome: 30, groundReserve: 0.45,
+    air: { every: 6, cost: 500, killShare: 0.04, buildingDmg: 35, radius: 7, soften: 0.5, softenSec: 20, speed: 6 },
+    drones: { every: 3, cost: 150, swarm: 8, killShare: 0.012, techEdge: 0.3, buildingDmg: 15, radius: 4, speed: 4 },
+    cyber: { cost: 2000, duration: 25, cooldown: 60 },
+    naval: { every: 2, coastKill: 0.004, portRange: 3, captureSec: 10, beachhead: 4, battleship: 2, bombardBoost: 2 },
+  },
 
   // Tech: same 8 effects in every era, only the names change (data/eras.js).
   // Price = cost + `income` seconds of your current gold income, so upgrades stay worth saving for as you grow.

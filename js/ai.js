@@ -9,6 +9,7 @@ const AI = {
     const crowd = Math.max(1, S.C.length / 25); // with many AIs each one talks less often
     if (S.time >= c.next.dip) { c.next.dip = S.time + A.diplomacyEvery * crowd * (0.6 + Math.random() * 0.8); this.diplomacy(c); }
     if (c.coast.size && c.warships < Math.min(10, 1 + c.tiles / 2500) && c.gold > G.warshipCost(c) * 3) G.buildWarship(c.i);
+    if (S.time >= (c.next.build || 0)) { c.next.build = S.time + 30 + Math.random() * 30; this.construct(c); }
     this.coalition(c);
     if (fill < A.attackAt) return;
     const mine = S.attacks.filter((a) => a.from === c.i);
@@ -120,7 +121,7 @@ const AI = {
     const P = S.player, big = G.worldShare(P) >= CONFIG.ai.coalitionShare;
     const threat = !player && big && G.contacts(me).has(P) && G.contacts(from).has(P) ? 0.35 : 0;
     if (kind === 'trade') {
-      if (G.routesOf(me) >= (player ? CONFIG.trade.maxRoutes : CONFIG.ai.maxTradeRoutes)) return false;
+      if (!player && G.routesOf(me) >= CONFIG.ai.maxTradeRoutes) return false; // the player's trade has no cap
       return Math.random() < (player ? D.acceptTrade : 0.7) + op * 0.3;
     }
     if (kind === 'ally') {
@@ -150,7 +151,7 @@ const AI = {
       if (fr.length) { o = U.pick(fr); if (G.allies(c.i).length < CONFIG.ai.maxAlliances + 1) { G.propose(c.i, o.i, 'ally'); return; } }
     }
     const r = G.rel(c.i, o.i);
-    if (r.war || S.time < (r.embargo || 0)) return;
+    if (r.war) return;
     if (o.i === P) {
       if (S.time - S.lastAiOffer < CONFIG.ai.proposeToPlayerEvery) return;
       S.lastAiOffer = S.time;
@@ -159,6 +160,19 @@ const AI = {
     else if (!r.ally && Math.random() < 0.25 + c.opinion * 0.3 && G.allies(c.i).length < CONFIG.ai.maxAlliances) G.propose(c.i, o.i, 'ally');
   },
 
+  // AIs build too: mostly cities and factories, ports on the coast, forts near enemies.
+  construct(c) {
+    const S = G.S, g = G.g, own = S.owner;
+    const type = U.pick(['city', 'city', 'factory', 'factory', 'defense', c.coast.size ? 'port' : 'city', S.D.name === 'Hard' ? 'airbase' : 'city']);
+    if (c.gold < G.bCost(c.i, type) * 1.5) return;
+    const pool = type === 'port' ? c.coastArr : type === 'defense' ? [...c.border] : null;
+    for (let k = 0; k < 12; k++) {
+      let cell;
+      if (pool && pool.length) cell = pool[(Math.random() * pool.length) | 0];
+      else { const at = (Math.random() * g.N) | 0; cell = G.nearestCell(at, (x) => own[x] === c.i, 1); if (cell < 0) { const b = [...c.border]; cell = b.length ? b[(Math.random() * b.length) | 0] : c.capital; cell = G.nearestCell(cell, (x) => own[x] === c.i && !c.border.has(x), 6); } }
+      if (cell >= 0 && G.canBuild(c.i, type, cell).ok) { G.build(c.i, type, cell); return; }
+    }
+  },
   buy(c) {
     const t = c.techs.findIndex((x) => !x);
     if (t >= 0 && c.gold > G.techCost(c, t) * 1.2) G.buyTech(c.i, t);

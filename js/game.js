@@ -121,10 +121,11 @@ const G = {
     this.S = {
       C, owner, D, diffId: opt.difficulty || 'easy', time: 0, ticks: 0, speed: 1, paused: false, player: 1,
       rel: new Map(), attacks: [], ships: [], routes: [], proposals: [], nextProposal: 1, share: 0.3, gameOver: null,
-      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, takeover: 0,
+      pending: [], conquered: 0, startOpts: opt, lastAiOffer: 0, wars: {}, strikes: [], soft: [], ctrl: {},
     };
     for (let c = 0; c < g.N; c++) { const o = owner[c]; if (o > 0) this.gain(C[o], c); }
     for (let c = 0; c < g.N; c++) if (owner[c] > 0) this.updBorder(c);
+    this.startingBuildings();
     for (const c of C) {
       if (!c) continue;
       this.computeFx(c);
@@ -138,6 +139,16 @@ const G = {
     this.updateLabels();
   },
 
+  // After loading a save: rebuild everything that is derived from land ownership.
+  rebuildDerived() {
+    const S = this.S, g = this.g;
+    for (let c = 0; c < g.N; c++) { const o = S.owner[c]; if (o > 0) this.gain(S.C[o], c); }
+    for (let c = 0; c < g.N; c++) if (S.owner[c] > 0) this.updBorder(c);
+    for (const c of S.C) if (c) { this.computeFx(c); c.coastArr = [...c.coast]; }
+    for (const at of S.attacks) { at.cands = []; this.seed(at); if (at.landing >= 0) at.cands.push(at.landing); }
+    S.bAt = new Map(S.buildings.map((b) => [b.cell, b])); S.bver = (S.bver || 0) + 1; if (!(S.linesDirty instanceof Set)) S.linesDirty = new Set();
+    this.updateLabels();
+  },
   gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.farW += this.farLoss(c, cell); c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
   lose(c, cell) { const g = this.g; c.tiles--; c.weight -= g.weight[cell]; c.farW -= this.farLoss(c, cell); c.sx -= cell % g.cols; c.sy -= (cell / g.cols) | 0; c.border.delete(cell); if (g.coast[cell]) c.coast.delete(cell); },
   // Player only: land far from the capital grows fewer troops (a mild brake on huge empires).
@@ -165,11 +176,14 @@ const G = {
     this.updBorder(cell);
     Grid.each4(this.g, cell, (n) => this.updBorder(n));
     if (typeof MapView !== 'undefined') MapView.touch(cell);
+    if (o > 0 && S.bAt.has(cell)) this.captureBuilding(cell, o);
+    if (S.ctrl && old > 0 && o > 0) this.ctrlTile(old, o);
     if (old > 0) {
-      const L = S.C[old];
+      const L = S.C[old], mine = this.isPlayer(o);
+      // You take a country only by Annex at 100% control (or every last tile); scraps and capitals no longer flip to you by themselves.
       if (L.tiles === 0) S.pending.push(['dead', old, o]);
-      else if (o > 0 && L.tiles <= Math.max(CONFIG.conquest.mergeTiles, L.startTiles * CONFIG.conquest.mergeShare)) S.pending.push(['annex', old, o]);
-      else if (o > 0 && cell === L.capital) S.pending.push([this.isPlayer(o) || this.isPlayer(old) ? 'annex' : 'capital', old, o]);
+      else if (o > 0 && !mine && L.tiles <= Math.max(CONFIG.conquest.mergeTiles, L.startTiles * CONFIG.conquest.mergeShare)) S.pending.push(['annex', old, o]);
+      else if (o > 0 && cell === L.capital) S.pending.push([this.isPlayer(old) ? 'annex' : 'capital', old, o]);
     }
   },
 
@@ -180,8 +194,8 @@ const G = {
     const gv = CONFIG.governments[c.gov]; if (gv) fx[gv.fx] += gv.v;
     c.fx = fx;
   },
-  maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * (c.weight - c.farW)) * (1 + c.fx.maxTroops); },
-  goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold); },
+  maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * (c.weight - c.farW)) * (1 + c.fx.maxTroops) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.troops * this.bfx(c).city)); },
+  goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.gold * this.bfx(c).city)); },
   atk(c) { return (1 + c.fx.strength) * (c.ai ? this.S.D.strength : this.S.D.playerStrength); },
   def(c) {
     const A = CONFIG.attack;
@@ -191,9 +205,10 @@ const G = {
   // Troops away on attacks and boats count against the cap, so you cannot bank troops by attacking.
   economy(c, dt) {
     const T = CONFIG.troops, max = this.maxTroops(c), total = c.troops + c.away;
-    if (total < max) {
+    if (total < max && !(c.cyberUntil > this.S.time)) { // cyber attack: no troop growth
       const late = !c.ai && this.S.aliveAI <= T.lateGame.alive ? T.lateGame.growth : 1;
-      const rate = T.growth * (1 + c.fx.growth) * (c.ai ? this.S.D.growth : late * this.S.D.playerGrowth);
+      const f = this.bfx(c), B = CONFIG.buildings;
+      const rate = T.growth * (1 + c.fx.growth) * (1 + Math.min(B.cap, B.city.growth * f.city + B.factory.growth * f.factory)) * (c.ai ? this.S.D.growth : late * this.S.D.playerGrowth);
       c.troops += Math.min(max - total, rate * max * dt * Math.max(0.04, 1 - total / max));
     } else if (c.troops > max) c.troops -= (c.troops - max) * T.overflowDecay * dt;
     c.goldRate = this.goldRate(c);
@@ -217,6 +232,7 @@ const G = {
     const r = this.rel(a, b), S = this.S;
     if (r.war || r.ally || (!this.isPlayer(a) && S.time < r.truce)) return false;
     r.war = true; r.warStart = S.time; r.tilesAtStart = { [a]: S.C[a].tiles, [b]: S.C[b].tiles };
+    if (this.isPlayer(a) || this.isPlayer(b)) this.ctrlStart(this.isPlayer(a) ? b : a);
     if (r.route) this.cancelTrade(a, b, true);
     S.C[b].opinion -= 0.4;
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('war', this.isPlayer(a) ? b : a, 'war');
@@ -226,9 +242,9 @@ const G = {
     const r = this.rel(a, b), S = this.S;
     if (!r.war) return;
     r.war = false; r.truce = S.time + CONFIG.diplomacy.truceSeconds;
+    if (this.isPlayer(a) || this.isPlayer(b)) this.ctrlEnd(this.isPlayer(a) ? b : a);
     for (const at of S.attacks) if ((at.from === a && at.to === b) || (at.from === b && at.to === a)) { S.C[at.from].troops += at.troops; at.troops = 0; at.dead = true; }
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('peace', this.isPlayer(a) ? b : a, 'peace');
-    if (this.S.takeover && (this.S.takeover === a || this.S.takeover === b) && (this.isPlayer(a) || this.isPlayer(b))) this.S.takeover = 0;
   },
   ally(a, b) {
     const r = this.rel(a, b); if (r.war) return false;
@@ -247,44 +263,24 @@ const G = {
     const S = this.S, near = new Set([...this.contacts(S.player).keys(), ...this.contacts(victim).keys(), victim]);
     for (const o of near) if (o > 0 && o !== S.player && S.C[o].alive) S.C[o].distrust = S.time + CONFIG.diplomacy.distrustSeconds;
   },
-  gift(a, b) {
-    const A = this.S.C[a], B = this.S.C[b], amt = Math.floor(A.gold * CONFIG.diplomacy.giftShare);
-    if (amt < 1) return false;
-    A.gold -= amt; B.gold += amt;
-    B.opinion = Math.min(1, B.opinion + Math.min(0.5, amt / (B.goldRate * 60 + 1)));
-    this.event('gift', b, 'trade');
-    return true;
-  },
-  sendTroopsTo(a, b, share) {
-    const A = this.S.C[a], amt = Math.floor(A.troops * share);
-    if (amt < 1 || !this.rel(a, b).ally) return false;
-    A.troops -= amt; this.S.C[b].troops += amt;
-    this.event('troops', b, 'ally');
-    return true;
-  },
-  embargo(a, b) {
-    const r = this.rel(a, b);
-    this.cancelTrade(a, b, true);
-    r.embargo = this.S.time + CONFIG.diplomacy.embargoSeconds;
-    this.S.C[b].opinion -= 0.3;
-    this.event('embargo', b);
-  },
-
   // ================================================================ trade
   startTrade(a, b) {
     const S = this.S, r = this.rel(a, b), A = S.C[a], B = S.C[b];
-    if (r.war || r.route || S.time < (r.embargo || 0)) return false;
-    if (this.routesOf(a) >= CONFIG.trade.maxRoutes || this.routesOf(b) >= CONFIG.trade.maxRoutes) return false;
+    if (r.war || r.route) return false; // no cap: you can trade with everyone at once
+    // Connected by land (shared border or any land path): a rail line from their capital to the nearest land of ours.
+    // Otherwise trade boats over the sea.
+    const own = S.owner, rail = Grid.straighten(this.g, Grid.landPath(this.g, [B.capital], (c) => own[c] === a, 70000), true);
     let path = null;
-    if (A.coast.size && B.coast.size) {
-      const src = [];
-      const arr = [...B.coast]; const step = Math.max(1, Math.floor(arr.length / 300));
-      for (let k = 0; k < arr.length; k += step) for (const w of Grid.waterAround(this.g, arr[k])) src.push(w);
-      path = Grid.waterPath(this.g, src, (c) => this.waterTouches(c, a), 60000);
+    if (!rail) { // sea trade runs port to port
+      const pa = this.portWater(a), pb = this.portWater(b);
+      if (pa.size && pb.size) path = Grid.waterPath(this.g, [...pb], (c) => pa.has(c), 60000);
     }
-    const len = path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
-    const route = { a, b, path, len, t: CONFIG.trade.interval * 0.5, dir: 0 };
-    r.route = route; S.routes.push(route);
+    const nearPort = (i, cell) => { let best = null, bd = Infinity; for (const p of this.owned(i, 'port')) { const d = this.cellDist(p.cell, cell); if (d < bd) { bd = d; best = p; } } return best ? best.id : null; };
+    if (path) path = Grid.straighten(this.g, path, false);
+    const len = rail ? rail.length : path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
+    const route = { a, b, kind: rail ? 'rail' : path ? 'sea' : 'none', path, rail, len, t: CONFIG.trade.interval * Math.random(), dir: 0,
+      pa: path ? nearPort(a, path[0]) : null, pb: path ? nearPort(b, path[path.length - 1]) : null };
+    r.route = route; S.routes.push(route); S.routesVer = (S.routesVer || 0) + 1;
     if (this.isPlayer(a) || this.isPlayer(b)) this.event('trade', this.isPlayer(a) ? b : a, 'trade');
     return true;
   },
@@ -293,7 +289,7 @@ const G = {
     const S = this.S, r = this.rel(a, b);
     if (!r.route) return;
     const route = r.route; r.route = null;
-    S.routes = S.routes.filter((x) => x !== route);
+    S.routes = S.routes.filter((x) => x !== route); S.routesVer = (S.routesVer || 0) + 1;
     for (const s of S.ships) if (s.route === route) s.dead = true;
     if (!quiet && (this.isPlayer(a) || this.isPlayer(b))) this.event('untrade', this.isPlayer(a) ? b : a);
   },
@@ -307,10 +303,12 @@ const G = {
       r.t += dt;
       if (r.t < T.interval) continue;
       r.t = 0;
-      if (!r.path) { this.paid(r); continue; }
+      if (this.routeBlocked(r)) continue; // blockaded port or route cut by a captured ship
       const fromA = r.dir === 0; r.dir ^= 1;
       const owner = fromA ? r.a : r.b;
-      S.ships.push({ kind: 'trade', owner, route: r, path: r.path, rev: !fromA, pos: 0, hp: T.shipHp, speed: T.shipSpeed });
+      if (r.kind === 'rail') S.ships.push({ kind: 'train', owner, route: r, path: r.rail, rev: !fromA, pos: 0, hp: 1, speed: T.trainSpeed });
+      else if (r.kind === 'sea') S.ships.push({ kind: 'trade', owner, route: r, path: r.path, rev: !fromA, pos: 0, hp: T.shipHp, speed: T.shipSpeed });
+      else this.paid(r);
     }
   },
   paid(r) {
@@ -389,6 +387,7 @@ const G = {
     const B = this.S.C[to];
     const dens = B.troops / Math.max(1, B.weight);
     let cost = Math.max(K.minTileCost, dens * w) * this.def(B) / this.atk(A);
+    cost *= this.defenseMult(B, cell) * this.softMult(B, cell);
     // A capital is defended by a real share of the whole army: you need a bigger force there, not just a lucky spearhead.
     if (cell === B.capital) cost = Math.max(cost * K.capitalMult, B.troops * K.capitalArmy * this.def(B) / this.atk(A)) * (B.ai ? 1 : this.S.D.playerCapital);
     return cost;
@@ -426,7 +425,7 @@ const G = {
       if (!A.alive || (at.to > 0 && (!S.C[at.to].alive || !this.rel(at.from, at.to).war))) { if (A.alive) A.troops += at.troops; at.dead = true; continue; }
       // More troops than the defender = faster front (3x rolls through, close fights crawl).
       const ratio = at.to === 0 ? K.neutralSpeed : U.clamp(Math.pow(at.troops / Math.max(1, S.C[at.to].troops), K.ratioExp), K.ratioMin, K.ratioMax);
-      if (at.takeover && at.to > 0) { const cap = S.C[at.to].capital; at.aimI = cap % this.g.cols; at.aimJ = (cap / this.g.cols) | 0; }
+      if (at.takeover && at.to > 0) { const wt = S.wars && S.wars[at.to], cap = wt && wt.target != null ? wt.target : S.C[at.to].capital; at.aimI = cap % this.g.cols; at.aimJ = (cap / this.g.cols) | 0; }
       let n = Math.ceil(K.speed * Math.sqrt(at.cands.length) * (1 + A.fx.speed) * ratio);
       let tries = n * 3;
       while (n > 0 && tries-- > 0 && at.cands.length) {
@@ -462,7 +461,9 @@ const G = {
     const o = own[cell];
     let land = g.coast[cell] ? cell : this.nearestCell(cell, (c) => g.coast[c] && own[c] === o, 25);
     if (land < 0) return { ok: false, why: 'Tap closer to their coast to land by sea.', code: 'sea' };
-    const path = Grid.waterPath(g, Grid.waterAround(g, land), (c) => this.waterTouches(c, i), 60000);
+    const pw = this.portWater(i);
+    if (!pw.size) return { ok: false, why: 'You need a port.', code: 'port' };
+    const path = Grid.waterPath(g, Grid.waterAround(g, land), (c) => pw.has(c), 60000);
     if (!path) return { ok: false, why: 'No sea route there.', code: 'sea' };
     A.troops -= troops; A.boats++;
     S.ships.push({ kind: 'boat', owner: i, troops, path, rev: false, pos: 0, hp: CONFIG.boats.hp, speed: CONFIG.boats.speed, target: land });
@@ -470,22 +471,6 @@ const G = {
     return { ok: true, mode: 'boat', target: o };
   },
   warshipCost(c) { const W = CONFIG.warships; return Math.round(W.cost * (1 + W.costGrowth * c.warships)); },
-  buildWarship(i) {
-    const S = this.S, c = S.C[i], W = CONFIG.warships, g = this.g;
-    if (!c.coast.size) return { ok: false, why: 'You need a coastline to build warships.' };
-    if (c.warships >= W.max) return { ok: false, why: 'Your navy is at its limit.' };
-    const cost = this.warshipCost(c);
-    if (c.gold < cost) return { ok: false, why: `Need ${U.num(cost)} gold.` };
-    const arr = c.coastArr.length ? c.coastArr : [...c.coast];
-    let best = arr[0], bd = Infinity;
-    for (let k = 0; k < 40; k++) { const x = arr[(Math.random() * arr.length) | 0]; const d = this.cellDist(x, c.capital); if (d < bd) { bd = d; best = x; } }
-    const water = Grid.waterAround(g, best);
-    if (!water.length) return { ok: false, why: 'No open water near your ports.' };
-    c.gold -= cost; c.warships++;
-    const w = water[0];
-    S.ships.push({ kind: 'war', owner: i, x: w % g.cols + 0.5, y: ((w / g.cols) | 0) + 0.5, hp: W.hp, goal: null, tgt: null, stuck: 0, scan: 0 });
-    return { ok: true };
-  },
   shipPos(s) {
     if (s.kind === 'war') return [s.x, s.y];
     const p = s.path, n = p.length, g = this.g;
@@ -501,31 +486,9 @@ const G = {
       if (!S.C[s.owner].alive) { s.dead = true; continue; }
       if (s.kind === 'war') { this.warshipMove(s); continue; }
       s.pos += s.speed;
-      if (s.pos >= s.path.length - 1) { s.dead = true; s.kind === 'boat' ? this.boatArrive(s) : this.paid(s.route); }
+      if (s.pos >= s.path.length - 1) { s.dead = true; s.kind === 'boat' ? this.boatArrive(s) : s.line ? this.payLine(s) : s.route && !this.routeBlocked(s.route) && this.paid(s.route); }
     }
-    // combat
-    const wars = S.ships.filter((s) => s.kind === 'war' && !s.dead);
-    for (const w of wars) {
-      if (--w.scan <= 0) {
-        w.scan = 5; w.tgt = null;
-        let bd = W.sight * W.sight;
-        for (const o of S.ships) {
-          if (o.dead || o === w || o.owner === w.owner || !this.rel(w.owner, o.owner).war) continue;
-          const [ox, oy] = this.shipPos(o), d = (ox - w.x) ** 2 + (oy - w.y) ** 2;
-          if (d < bd) { bd = d; w.tgt = o; }
-        }
-      }
-      const t = w.tgt;
-      if (t && !t.dead) {
-        const [tx, ty] = this.shipPos(t);
-        if ((tx - w.x) ** 2 + (ty - w.y) ** 2 <= W.range * W.range) {
-          t.hp -= W.damage * (1 + S.C[w.owner].fx.navy);
-          w.firing = 3;
-          if (t.hp <= 0) this.sink(t, w.owner);
-        }
-      }
-      if (w.firing) w.firing--;
-    }
+    this.navalTick();
     if (S.ships.some((s) => s.dead)) S.ships = S.ships.filter((s) => !s.dead);
   },
   sink(s, by) {
@@ -544,38 +507,6 @@ const G = {
     const at = { from: i, to: o, troops: s.troops, cands: [t], landing: t, aimI: -1, aimJ: -1, takeover: !!s.takeover };
     S.attacks.push(at);
   },
-  warshipMove(w) {
-    const S = this.S, g = this.g, W = CONFIG.warships, c = S.C[w.owner];
-    let gx, gy;
-    if (w.tgt && !w.tgt.dead) [gx, gy] = this.shipPos(w.tgt);
-    else {
-      if (!w.goal || w.stuck > 25 || (Math.abs(w.goal[0] - w.x) + Math.abs(w.goal[1] - w.y) < 2)) {
-        w.stuck = 0;
-        const arr = c.coastArr;
-        let pick = null;
-        for (let k = 0; k < 12 && arr.length; k++) {
-          const x = arr[(Math.random() * arr.length) | 0];
-          const xi = x % g.cols, xj = (x / g.cols) | 0;
-          if (Math.abs(xi - w.x) + Math.abs(xj - w.y) > W.patrolRadius) continue;
-          const wa = Grid.waterAround(g, x); if (!wa.length) continue;
-          pick = [wa[0] % g.cols + 0.5, ((wa[0] / g.cols) | 0) + 0.5]; break;
-        }
-        w.goal = pick || [w.x, w.y];
-      }
-      [gx, gy] = w.goal;
-    }
-    const dx = gx - w.x, dy = gy - w.y, d = Math.hypot(dx, dy);
-    if (d < 0.5) return;
-    const sp = Math.min(W.speed, d), base = Math.atan2(dy, dx);
-    for (const off of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
-      const nx = w.x + Math.cos(base + off) * sp, ny = w.y + Math.sin(base + off) * sp;
-      const cell = Math.floor(ny) * g.cols + Math.floor(nx);
-      if (nx < 0 || ny < 0 || nx >= g.cols || ny >= g.rows || g.region[cell] >= 0) continue;
-      w.x = nx; w.y = ny; w.dir = base + off; if (off) w.stuck++; return;
-    }
-    w.stuck += 5;
-  },
-
   // ================================================================ tech
   // Base price plus some seconds of income, rounded to 100, so a big empire still has to save up.
   techCost(c, t) { const T = CONFIG.tech[t]; return Math.round((T.cost + (T.income || 0) * this.goldRate(c)) / 100) * 100; },
@@ -626,13 +557,17 @@ const G = {
     this.attackTick();
     this.shipTick();
     this.tradeTick(dt);
+    this.lineTick(dt);
     this.resolvePending();
     for (const c of S.C) if (c && c.alive && c.ai && S.time >= c.next.think) { c.next.think = S.time + CONFIG.ai.thinkSeconds * (0.8 + Math.random() * 0.4); AI.think(c); }
     const P = S.C[S.player];
     if (P.alive && P.autoAttack && S.ticks % 20 === 0) this.autoAttack(P);
     if (S.ticks % 30 === 0) this.updateLabels();
-    if (S.ticks % 10 === 5) this.takeoverTick();
+    this.warfareTick();
+    this.strikesTick(dt);
+    if (S.ticks % 5 === 0) this.ctrlTick(dt * 5);
     if (S.ticks % 10 === 0) {
+      this.blockadeTick();
       for (const c of S.C) if (c && c.alive) c.coastArr = c.coast.size ? [...c.coast] : [];
       this.checkEnd();
       for (const p of S.proposals) if (p.shown >= 0 && S.time - p.shown > CONFIG.diplomacy.proposalSeconds) p.expired = true;
@@ -658,9 +593,11 @@ const G = {
     this.resolvePending();
   },
   // Between two AIs a fallen capital ends the war and the government moves inland (keeps the world from clumping into giants).
+  // When you take an enemy capital the government moves inland and the war goes on (it counts toward your control %).
   capitalMoved(l, w) {
     const L = this.S.C[l];
     L.capital = this.interiorCell(l);
+    if (w > 0 && this.isPlayer(w)) { this.event('flip', -1, 'capture', { cell: this.S.ctrl && this.S.ctrl[l] ? L.capital : L.label.c, from: L.color, to: this.S.C[w].color, mine: true }); return; }
     if (w > 0 && this.rel(l, w).war) this.makePeace(l, w);
   },
   // The tile of country i farthest from any border (multi-source BFS from its border tiles).
@@ -688,38 +625,6 @@ const G = {
     for (const s of S.ships) if (s.owner === l) s.dead = true;
     for (const c of S.C) if (c && c.i !== l) { const r = this.rel(l, c.i); r.war = false; r.ally = false; }
     S.proposals = S.proposals.filter((p) => p.from !== l);
-    if (S.takeover === l) S.takeover = 0;
-  },
-  // Take over: commit troops straight at the capital and keep feeding the attack until the country falls.
-  takeOver(i, o) {
-    const S = this.S, T = S.C[o];
-    if (!T || !T.alive || o === i) return { ok: false, code: 'no' };
-    if (this.rel(i, o).ally) this.cancelAlliance(i, o);
-    if (!this.rel(i, o).war && !this.declareWar(i, o)) return { ok: false, code: 'no' };
-    if (this.isPlayer(i)) S.takeover = o;
-    return this.pushTakeover(i, o);
-  },
-  pushTakeover(i, o) {
-    const S = this.S, A = S.C[i], T = S.C[o];
-    const troops = this.sendTroops(i, S.share);
-    if (troops < CONFIG.attack.minTroops) return { ok: false, code: 'troops' };
-    if (this.landReach(i, T.capital, o, 400000)) {
-      this.landAttack(i, o, troops, T.capital);
-      const at = S.attacks.find((x) => x.from === i && x.to === o && !x.dead && x.landing < 0);
-      if (at) at.takeover = true;
-      return { ok: true, mode: 'land' };
-    }
-    if (S.ships.some((s) => s.kind === 'boat' && s.owner === i && s.takeover)) return { ok: true, mode: 'boat' };
-    const r = this.launchBoat(i, T.capital, troops);
-    if (r.ok) { const b = S.ships[S.ships.length - 1]; b.takeover = true; }
-    return r;
-  },
-  takeoverTick() {
-    const S = this.S, o = S.takeover, P = S.C[S.player];
-    if (!o) return;
-    if (!S.C[o].alive || !this.rel(S.player, o).war || !P.alive) { S.takeover = 0; return; }
-    const live = S.attacks.find((x) => x.from === S.player && x.to === o && !x.dead && x.takeover);
-    if ((!live || live.troops < P.troops * 0.1) && P.troops > this.maxTroops(P) * 0.2) this.pushTakeover(S.player, o);
   },
   autoAttack(P) {
     const S = this.S;

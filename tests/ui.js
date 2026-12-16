@@ -1,5 +1,6 @@
 // UI smoke test without a real browser: loads index.html in jsdom with a stub canvas, then clicks through
-// main menu -> New Game -> every era -> Start, plays a few game minutes, taps, double taps, presses every round-menu action and both dropdowns.
+// main menu -> New Game -> every era -> Start, plays a few game minutes, taps, double taps, presses every round-menu action,
+// opens the tech, build and settings panels, unlocks a war tech and places a city by tapping.
 // Needs jsdom: `npm install jsdom` somewhere on NODE_PATH. Usage: node tests/ui.js
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const { JSDOM } = require('jsdom');
@@ -48,7 +49,7 @@ const frames = (n, ms = 16) => {
 };
 w.performance.now = () => now;
 const click = (sel, arg) => {
-  const el = arg != null ? w.document.querySelector(`[data-act="${sel}"][data-arg="${arg}"]`) : w.document.querySelector(`[data-act="${sel}"]`);
+  const el = (arg != null && w.document.querySelector(`[data-act="${sel}"][data-arg="${arg}"]`)) || w.document.querySelector(`[data-act="${sel}"]`);
   if (!el) { errors.push(`no button ${sel} ${arg ?? ''}`); return; }
   el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 };
@@ -90,8 +91,17 @@ for (const era of ev('ERA_ORDER')) {
     if (!seen.size) errors.push(era + ': no round-menu action pressed');
   }
   ev(`G.S.C[G.S.player].gold += 1e6`);
-  for (const p of ['tech', 'menu']) { click('pop', p); frames(3, 100); }
-  click('pop', 'tech'); frames(2); click('buyTech', '0'); click('warship'); frames(30, 100);
+  // panels: tech (a tech and a war unlock), settings menu, build (place a city by tapping own land, then a warship on water)
+  click('panel', 'tech'); frames(2); click('buyTech', '0'); click('buyWarTech', 'drones'); frames(2);
+  if (!ev(`!!G.S.C[G.S.player].warTech && G.S.C[G.S.player].warTech.drones`)) errors.push(era + ': war tech unlock failed');
+  click('panel', 'tech'); frames(2);
+  click('pop', 'menu'); frames(3, 100); ev('UI.closePop()');
+  click('panel', 'build'); frames(2);
+  const nb0 = ev(`G.owned(G.S.player, 'city').length`);
+  click('place', 'city');
+  ev(`(() => { const c = G.nearestCell(G.S.C[G.S.player].capital, (x) => G.canBuild(G.S.player, 'city', x).ok, 120); const [x, y] = MapView.cellScreen(c); UI.tapHit(MapView.hitTest(x, y), x, y); })()`);
+  if (ev(`G.owned(G.S.player, 'city').length`) !== nb0 + 1) errors.push(era + ': placing a city by tap failed ' + ev(`JSON.stringify({ placing: UI.placing, c: G.nearestCell(G.S.C[G.S.player].capital, (x) => G.canBuild(G.S.player, 'city', x).ok, 120), hit: (() => { const c = G.nearestCell(G.S.C[G.S.player].capital, (x) => G.canBuild(G.S.player, 'city', x).ok, 120); const [x, y] = MapView.cellScreen(c); const h = MapView.hitTest(x, y); return [x, y, h.kind, h.cell, h.owner]; })() })`));
+  click('panel', 'build'); frames(30, 100);
   for (const b of [...w.document.querySelectorAll('[data-act="offerYes"]')]) click('offerYes', b.dataset.arg);
   frames(30, 100);
   const s = ev(`({ alive: G.S.C[G.S.player].alive, tiles: G.S.C[G.S.player].tiles, t: Math.round(G.S.time), troops: document.getElementById('tb-troops').textContent, world: document.getElementById('tb-world').textContent })`);

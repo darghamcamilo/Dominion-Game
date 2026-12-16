@@ -15,11 +15,11 @@ const Main = {
   boot() {
     MapView.init(U.byId('map'));
     UI.init();
-    MapView.onTap = (cell, x, y) => {
-      if (this.mode === 'game') UI.tap(cell, x, y);
-      else if (this.mode === 'setup' && cell >= 0) { const k = G.g.cc[cell]; if (k >= 0 && G.cat[k].cells) this.pick(k, false); }
+    // tap acts; double tap, long press and right click all open the same round menu
+    MapView.onGesture = (kind, hit, x, y) => {
+      if (this.mode === 'game') { if (kind === 'tap') UI.tapHit(hit, x, y); else UI.menuHit(hit, x, y); return; }
+      if (this.mode === 'setup' && kind === 'tap' && hit.kind !== 'water' && hit.cell >= 0) { const k = G.g.cc[hit.cell]; if (k >= 0 && G.cat[k].cells) this.pick(k, false); }
     };
-    MapView.onDoubleTap = (cell, x, y) => { if (this.mode === 'game') UI.doubleTap(cell, x, y); };
     MapView.onPan = () => { if (this.mode === 'game') UI.closeAll(); };
     UI.on('newGame', () => this.newGameScreen());
     UI.on('menu', () => this.mainMenu());
@@ -44,6 +44,11 @@ const Main = {
       }
       if (MapView.dirty || MapView.goal) MapView.draw();
       uiT += dt;
+      // autosave every 60 seconds of real play time
+      if (S && this.mode === 'game' && !S.paused && !S.gameOver) {
+        this.autoT = (this.autoT || 0) + dt;
+        if (this.autoT >= CONFIG.autosaveMs && !this.saving) { this.autoT = 0; this.saving = true; Save.save(Save.AUTO).catch(() => {}).finally(() => { this.saving = false; UI.savedFlash(); }); }
+      }
       if (uiT > 250 && this.mode === 'game') { uiT = 0; UI.update(); }
       requestAnimationFrame(frame);
     };
@@ -64,6 +69,7 @@ const Main = {
         <h1>DOMINION</h1>
         <p>Grab land. Make friends. Crush rivals.</p>
         <button class="big-btn primary huge" data-act="newGame">${Icons.svg('play', 22)}New Game</button>
+        ${Save.list().length ? `<button class="big-btn huge load" data-act="saves">${Icons.svg('folder', 22)}Load</button>` : ''}
         <small>Six eras, from Rome to today.</small>
       </div>`, 'menu');
     if (!G.S || G.eraId !== this.ng.era) this.setEra(this.ng.era, true);
@@ -145,6 +151,19 @@ const Main = {
       '<p class="dim">No match.</p>';
   },
 
+  // Enter the game screen for the state already in G.S (used after loading a save).
+  resume() {
+    this.mode = 'game';
+    UI.closeModal();
+    U.byId('screen').classList.add('hidden');
+    document.body.dataset.theme = G.E.theme;
+    this.ng.era = G.eraId; this.ng.k = G.S.C[G.S.player].k;
+    MapView.build(); MapView.repaint(); MapView.fx = [];
+    UI.startGame();
+    G.S.paused = false;
+    const P = G.S.C[G.S.player];
+    MapView.centerOnCell(P.capital, this.zoomFor(P.tiles));
+  },
   start() {
     this.preview();
     MapView.fx = [];
