@@ -256,34 +256,10 @@ const G = {
     const S = this.S, near = new Set([...this.contacts(S.player).keys(), ...this.contacts(victim).keys(), victim]);
     for (const o of near) if (o > 0 && o !== S.player && S.C[o].alive) S.C[o].distrust = S.time + CONFIG.diplomacy.distrustSeconds;
   },
-  gift(a, b) {
-    const A = this.S.C[a], B = this.S.C[b], amt = Math.floor(A.gold * CONFIG.diplomacy.giftShare);
-    if (amt < 1) return false;
-    A.gold -= amt; B.gold += amt;
-    B.opinion = Math.min(1, B.opinion + Math.min(0.5, amt / (B.goldRate * 60 + 1)));
-    this.event('gift', b, 'trade');
-    return true;
-  },
-  sendTroopsTo(a, b, share) {
-    const A = this.S.C[a], amt = Math.floor(A.troops * share);
-    if (amt < 1 || !this.rel(a, b).ally) return false;
-    A.troops -= amt; this.S.C[b].troops += amt;
-    this.event('troops', b, 'ally');
-    return true;
-  },
-  embargo(a, b) {
-    const r = this.rel(a, b);
-    this.cancelTrade(a, b, true);
-    r.embargo = this.S.time + CONFIG.diplomacy.embargoSeconds;
-    this.S.C[b].opinion -= 0.3;
-    this.event('embargo', b);
-  },
-
   // ================================================================ trade
   startTrade(a, b) {
     const S = this.S, r = this.rel(a, b), A = S.C[a], B = S.C[b];
-    if (r.war || r.route || S.time < (r.embargo || 0)) return false;
-    if (this.routesOf(a) >= CONFIG.trade.maxRoutes || this.routesOf(b) >= CONFIG.trade.maxRoutes) return false;
+    if (r.war || r.route) return false; // no cap: you can trade with everyone at once
     let path = null;
     if (A.coast.size && B.coast.size) {
       const src = [];

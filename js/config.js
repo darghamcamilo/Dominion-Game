@@ -62,7 +62,6 @@ const CONFIG = {
     lengthExp: 0.8,
     shipSpeed: 2,
     shipHp: 15,
-    maxRoutes: 10,
   },
   diplomacy: {
     truceSeconds: 60,                // after peace an AI won't restart that war for this long (you can attack any time)
@@ -70,8 +69,6 @@ const CONFIG = {
     proposalSeconds: 15,             // AI offer bubbles disappear after this long
     maxVisibleProposals: 3,
     distrustSeconds: 180,            // after you break an alliance, nearby AIs refuse your offers this long
-    giftShare: 0.2,                  // Gift sends this share of your gold
-    embargoSeconds: 300,
   },
   // Taking a capital annexes the whole country. Countries cut down to a scrap (mergeTiles or mergeShare of their start) are annexed too.
   // Conquest bonus = eliminationBonus + their gold + bonusSeconds of your income.

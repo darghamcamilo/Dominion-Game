@@ -261,15 +261,12 @@ const UI = {
     if (r.ally) {
       b('r-unally', 'unally', 'Cancel alliance', 'bad');
       r.route ? b('r-untrade', 'coinx', 'Cancel trade', 'gold') : b('r-trade', 'coin', 'Trade', 'gold');
-      b('r-send', 'troopsgo', 'Send troops', 'good');
       this.confirmFor === o ? b('r-warok', 'check', 'Confirm war on ally', 'bad active') : b('r-war', 'swords', 'Declare war', 'bad');
       return out;
     }
     b('r-ally', 'handshake', 'Ally', 'good');
-    if (r.route) { b('r-untrade', 'coinx', 'Cancel trade', 'gold'); b('r-embargo', 'noentry', 'Embargo', 'bad'); }
-    else b('r-trade', 'coin', 'Trade', 'gold');
+    r.route ? b('r-untrade', 'coinx', 'Cancel trade', 'gold') : b('r-trade', 'coin', 'Trade', 'gold');
     b('r-war', 'swords', 'Declare war', 'bad');
-    b('r-gift', 'gift', 'Gift gold', 'gold');
     return out;
   },
   openRadial(t) {
@@ -313,7 +310,7 @@ const UI = {
     this.on('r-ally', (o) => { o = +o; if (this.canAsk(o, 'ally') && AI.decide(o, P(), 'ally')) G.ally(P(), o); else no(o); done(); });
     this.on('r-trade', (o) => {
       o = +o;
-      if (G.routesOf(P()) < CONFIG.trade.maxRoutes && this.canAsk(o, 'trade') && AI.decide(o, P(), 'trade') && G.startTrade(P(), o)) { /* event shows it */ } else no(o);
+      if (this.canAsk(o, 'trade') && AI.decide(o, P(), 'trade') && G.startTrade(P(), o)) { /* the map shows it */ } else no(o);
       done();
     });
     this.on('r-war', (o) => {
@@ -322,11 +319,8 @@ const UI = {
       G.declareWar(P(), o); done();
     });
     this.on('r-warok', (o) => { o = +o; G.cancelAlliance(P(), o); G.declareWar(P(), o); done(); });
-    this.on('r-gift', (o) => { if (!G.gift(P(), +o)) no(+o); done(); });
     this.on('r-unally', (o) => { G.cancelAlliance(P(), +o); done(); });
-    this.on('r-send', (o) => { G.sendTroopsTo(P(), +o, this.S.share); done(); });
     this.on('r-untrade', (o) => { G.cancelTrade(P(), +o); done(); });
-    this.on('r-embargo', (o) => { G.embargo(P(), +o); done(); });
     this.on('r-attack', (o) => {
       o = +o; let cell = this.menuCell;
       if (cell < 0 || this.S.owner[cell] !== o) cell = this.S.C[o].capital;

@@ -120,7 +120,7 @@ const AI = {
     const P = S.player, big = G.worldShare(P) >= CONFIG.ai.coalitionShare;
     const threat = !player && big && G.contacts(me).has(P) && G.contacts(from).has(P) ? 0.35 : 0;
     if (kind === 'trade') {
-      if (G.routesOf(me) >= (player ? CONFIG.trade.maxRoutes : CONFIG.ai.maxTradeRoutes)) return false;
+      if (!player && G.routesOf(me) >= CONFIG.ai.maxTradeRoutes) return false; // the player's trade has no cap
       return Math.random() < (player ? D.acceptTrade : 0.7) + op * 0.3;
     }
     if (kind === 'ally') {
@@ -150,7 +150,7 @@ const AI = {
       if (fr.length) { o = U.pick(fr); if (G.allies(c.i).length < CONFIG.ai.maxAlliances + 1) { G.propose(c.i, o.i, 'ally'); return; } }
     }
     const r = G.rel(c.i, o.i);
-    if (r.war || S.time < (r.embargo || 0)) return;
+    if (r.war) return;
     if (o.i === P) {
       if (S.time - S.lastAiOffer < CONFIG.ai.proposeToPlayerEvery) return;
       S.lastAiOffer = S.time;

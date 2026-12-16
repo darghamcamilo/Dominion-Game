@@ -266,9 +266,8 @@ const MapView = {
         case 'peace': Draw.flag(ctx, x, y + rise, 24 * pop, '#ffffff', 1, now); break;
         case 'ally': Draw.flag(ctx, x, y + rise, 22 * pop, '#3c9a58', 1, now); Draw.badge(ctx, x + 16, y + rise - 30, 10 * pop, '#3c9a58', 'plus'); break;
         case 'unally': Draw.flag(ctx, x, y + rise, 22 * pop, '#8b919a', 1, now); Draw.badge(ctx, x + 16, y + rise - 30, 10 * pop, '#cf4538', 'x'); break;
-        case 'trade': case 'gift': Draw.coin(ctx, x, y + rise * 1.5, 13 * pop); break;
+        case 'trade': Draw.coin(ctx, x, y + rise * 1.5, 13 * pop); break;
         case 'untrade': Draw.coin(ctx, x, y + rise, 13 * pop); Draw.badge(ctx, x + 11, y + rise - 11, 8 * pop, '#cf4538', 'x'); break;
-        case 'embargo': Draw.badge(ctx, x, y + rise, 14 * pop, '#cf4538', 'minus'); break;
         case 'troops': Draw.badge(ctx, x, y + rise, 13 * pop, '#3c9a58', 'arrow'); break;
         case 'no': Draw.badge(ctx, x, y + rise, 12 * pop, '#8b919a', 'x'); break;
         case 'gold': Draw.coin(ctx, x, y - 30 + rise * 2, 14 * pop); MapView.text(ctx, '+' + U.num(f.data.amount), x, y - 52 + rise * 2, 15, '#7a5600', 'rgba(255,248,220,.95)', 700); break;
