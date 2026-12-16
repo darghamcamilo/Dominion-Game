@@ -151,11 +151,20 @@ const MapView = {
     t.ox = fx - Grid.wx(g, c) * t.scale; t.oy = fy - Grid.wy(g, c) * t.scale;
     this.clamp(t); this.goal = t; this.dirty = true;
   },
+  // Camera motion is time based (same feel at 30 or 144 fps): exponential ease toward the goal, and a fling after a fast drag.
   animate() {
+    const now = performance.now(), dt = Math.min(34, now - (this.lastAnim || now)); this.lastAnim = now;
+    const f = this.fling;
+    if (f) {
+      const decay = Math.exp(-dt / 260);
+      this.view.ox += f.vx * dt; this.view.oy += f.vy * dt; this.clamp(this.view);
+      f.vx *= decay; f.vy *= decay; this.dirty = true;
+      if (Math.hypot(f.vx, f.vy) < 0.02) this.fling = null;
+    }
     if (!this.goal) return;
-    const v = this.view, t = this.goal, k = 0.28;
+    const v = this.view, t = this.goal, k = 1 - Math.exp(-dt / 85);
     v.scale += (t.scale - v.scale) * k; v.ox += (t.ox - v.ox) * k; v.oy += (t.oy - v.oy) * k;
-    if (Math.abs(t.scale - v.scale) < t.scale * 0.002 && Math.abs(t.ox - v.ox) < 0.5 && Math.abs(t.oy - v.oy) < 0.5) { this.view = { ...t }; this.goal = null; }
+    if (Math.abs(t.scale - v.scale) < t.scale * 0.001 && Math.abs(t.ox - v.ox) < 0.4 && Math.abs(t.oy - v.oy) < 0.4) { this.view = { ...t }; this.goal = null; }
     this.dirty = true;
   },
   cellAtScreen(sx, sy) {
@@ -181,6 +190,7 @@ const MapView = {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       try { c.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or already released pointer */ }
       active.add(e.pointerId);
+      this.fling = null;
       if (active.size > 1) { if (press) clearTimeout(press.timer); press = null; return; } // second finger: not a tap
       const [x, y] = pos(e);
       press = { id: e.pointerId, x, y, ox: this.view.ox, oy: this.view.oy, moved: false, long: false, touch: e.pointerType !== 'mouse' };
@@ -193,12 +203,19 @@ const MapView = {
         press.moved = true; clearTimeout(press.timer); last = null;
         if (this.onPan) this.onPan();
       }
-      if (press.moved) { this.view.ox = press.ox + dx; this.view.oy = press.oy + dy; this.clamp(this.view); this.goal = null; this.dirty = true; c.style.cursor = 'grabbing'; }
+      if (press.moved) {
+        this.view.ox = press.ox + dx; this.view.oy = press.oy + dy; this.clamp(this.view); this.goal = null; this.fling = null; this.dirty = true; c.style.cursor = 'grabbing';
+        const t = performance.now(); press.trail = (press.trail || []).filter((q) => t - q[2] < 120); press.trail.push([x, y, t]);
+      }
     });
     const up = (e, cancelled) => {
       active.delete(e.pointerId);
       if (!press || press.id !== e.pointerId) return;
       const p = press; press = null; clearTimeout(p.timer); c.style.cursor = '';
+      if (p.moved && !cancelled && p.trail && p.trail.length > 1) { // let the map glide on after a quick drag
+        const a = p.trail[0], b = p.trail[p.trail.length - 1], dt = b[2] - a[2];
+        if (dt > 8 && performance.now() - b[2] < 120) { const vx = (b[0] - a[0]) / dt, vy = (b[1] - a[1]) / dt; if (Math.hypot(vx, vy) > 0.25) { this.fling = { vx, vy }; this.lastAnim = performance.now(); } }
+      }
       if (cancelled || p.moved || p.long) return;
       const now = performance.now();
       if (last && now - last.t <= I.doubleMs && Math.hypot(p.x - last.x, p.y - last.y) <= I.doublePx) { last = null; this.gesture('double', p.x, p.y); }
@@ -367,6 +384,12 @@ const MapView = {
     this.drawEffects(ctx);
     if (typeof UI !== 'undefined' && Main.mode === 'game') UI.follow();
   },
+  // Vehicles turn smoothly toward their heading instead of snapping (about a quarter of the way each frame).
+  turn(sh, ang) {
+    if (sh._a == null) { sh._a = ang; return ang; }
+    let d = ang - sh._a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+    sh._a += d * 0.18; return sh._a;
+  },
   // Angle that turns a port sprite's docks toward the nearest water.
   seaAngle(cell) {
     const g = G.g, ci = cell % g.cols, cj = (cell / g.cols) | 0; let sx = 0, sy = 0;
@@ -476,7 +499,7 @@ const MapView = {
         const [x, y] = pos(sh); if (!on(x, y)) continue;
         const [gx2, gy2] = G.shipPos({ ...sh, pos: sh.pos + 1 }), [x2, y2] = this.gridScreen(gx2, gy2);
         const size = U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-        const ang = Math.atan2(y2 - y, x2 - x);
+        const ang = this.turn(sh, Math.atan2(y2 - y, x2 - x));
         if (sh.kind === 'train') Sprites.train(ctx, x, y, ang, 3.6 * size, S.C[sh.owner].color);
         else Sprites.ship(ctx, x, y, ang, 5.5 * size, 'trade', art, S.C[sh.owner].color, false);
       }
@@ -494,8 +517,10 @@ const MapView = {
       let ang = 0;
       if (sh.kind === 'war') ang = sh.dir || 0;
       else { const [gx, gy] = G.shipPos(sh), [nx, ny] = G.shipPos({ ...sh, pos: sh.pos + 1 }); ang = Math.atan2(ny - gy, nx - gx); }
+      ang = this.turn(sh, ang);
       const size = (sh.kind === 'war' ? 8 : 7) * U.clamp(0.75 + z * 0.08, 0.75, 2.2);
-      Sprites.ship(ctx, x, y, ang, size, sh.kind, art, S.C[sh.owner].color, sh.firing, 0, sh.kind !== 'war' || !!sh.order || sh.hold == null);
+      const bob = Math.sin(performance.now() / 700 + (sh.id || sh.x || 0) * 3.1) * 0.06; // ships roll a little at sea
+      Sprites.ship(ctx, x, y, ang + bob * 0.5, size, sh.kind, art, S.C[sh.owner].color, sh.firing, 0, sh.kind !== 'war' || !!sh.order || sh.hold == null);
       if (sh.kind === 'boat' && z > 2.5) this.text(ctx, U.num(sh.troops), x, y - size * 1.3, 10, '#fff', 'rgba(0,0,0,.6)', 600);
     }
   },

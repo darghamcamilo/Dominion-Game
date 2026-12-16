@@ -42,7 +42,7 @@ const Main = {
         if (n >= CONFIG.maxTicksPerFrame) acc = 0;
         if (n) MapView.dirty = true;
       }
-      if (MapView.dirty || MapView.goal) MapView.draw();
+      if (MapView.dirty || MapView.goal || MapView.fling) MapView.draw();
       uiT += dt;
       // autosave every 60 seconds of real play time
       if (S && this.mode === 'game' && !S.paused && !S.gameOver) {

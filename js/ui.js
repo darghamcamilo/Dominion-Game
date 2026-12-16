@@ -83,9 +83,9 @@ const UI = {
   update() {
     const S = this.S; if (!S || Main.mode !== 'game') return;
     const P = this.P, max = G.maxTroops(P);
-    U.byId('tb-troops').textContent = U.num(P.troops);
+    this.tween('tb-troops', P.troops);
     U.byId('tb-fill').style.width = U.clamp(P.troops / max * 100, 0, 100) + '%';
-    U.byId('tb-gold').textContent = U.num(P.gold);
+    this.tween('tb-gold', P.gold);
     U.byId('tb-world').textContent = (G.worldShare(S.player) * 100).toFixed(G.worldShare(S.player) < 0.1 ? 1 : 0) + '%';
     const speeds = CONFIG.speeds.map((s) => `<button data-act="speed" data-arg="${s}" class="${!S.paused && S.speed === s ? 'on' : ''}">${s}x</button>`).join('');
     const sp = `<button data-act="pause" class="${S.paused ? 'on' : ''}" data-tip="${S.paused ? 'Resume' : 'Pause'}">${Icons.svg(S.paused ? 'play' : 'pause', 18)}</button>` + speeds;
@@ -100,6 +100,22 @@ const UI = {
     if (this.tagFor) this.renderTag();
     if (this.pop && (S.ticks % 5 === 0 || this.popDirty)) this.renderPop();
     if (S.gameOver && !this.overShown) this.showGameOver();
+  },
+  // Top bar numbers glide to their new value instead of jumping (big jumps flash green or red).
+  tween(id, v) {
+    const el = U.byId(id); if (!el) return;
+    const T = (this.tw = this.tw || {}), t = T[id] || (T[id] = { v, shown: v });
+    if (Math.abs(v - t.v) > Math.max(500, Math.abs(t.v) * 0.08)) { el.classList.remove('up', 'down'); void el.offsetWidth; el.classList.add(v > t.v ? 'up' : 'down'); }
+    t.v = v;
+    if (!this.twLoop) {
+      this.twLoop = true;
+      const step = () => {
+        let busy = false;
+        for (const k in T) { const q = T[k]; if (Math.abs(q.v - q.shown) > 0.5) { q.shown += (q.v - q.shown) * 0.22; busy = true; } else q.shown = q.v; const e = U.byId(k); if (e) e.textContent = U.num(q.shown); }
+        if (busy) requestAnimationFrame(step); else this.twLoop = false;
+      };
+      requestAnimationFrame(step);
+    }
   },
   renderWar() {
     const S = this.S, ws = G.warStatus(S.player), el = U.byId('warbar');

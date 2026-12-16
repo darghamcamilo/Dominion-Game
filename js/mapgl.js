@@ -96,6 +96,23 @@ const MapGL = {
     }
     d[k] = o & 255; d[k + 1] = o >> 8; d[k + 2] = landFlag; d[k + 3] = 255;
   },
+  // Freshly captured tiles: flag bit 2 plus the capture time (40 ms units, mod 256) so the shader can fade them in.
+  FRESH_MS: 650,
+  markFresh(c) {
+    const k = c * 4, d = this.own, now = performance.now();
+    d[k + 2] |= 2; d[k + 3] = Math.floor(now / 40) & 255;
+    (this.fresh = this.fresh || []).push(c, now);
+  },
+  expireFresh() {
+    const f = this.fresh; if (!f || !f.length) return;
+    const now = performance.now(), g = this.g, keep = [];
+    for (let k = 0; k < f.length; k += 2) {
+      if (now - f[k + 1] < this.FRESH_MS) { keep.push(f[k], f[k + 1]); continue; }
+      const c = f[k], q = c * 4; this.own[q + 2] &= 1; this.own[q + 3] = 255;
+      const j = (c / g.cols) | 0, b = this.box; if (!b) this.box = [j, j]; else { b[0] = Math.min(b[0], j); b[1] = Math.max(b[1], j); }
+    }
+    this.fresh = keep;
+  },
   repaint() {
     if (!this.ok || !G.S) return;
     for (let c = 0; c < this.g.N; c++) this.setCell(c);
@@ -108,6 +125,7 @@ const MapGL = {
       const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= g.cols || jj >= g.rows) continue;
       const n = jj * g.cols + ii; if (di === 0 && dj === 0 || G.S.owner[n] < 0) this.setCell(n);
     }
+    if (G.S.owner[c] > 0) this.markFresh(c);
     const b = this.box, y0 = Math.max(0, j - 2), y1 = Math.min(g.rows - 1, j + 2);
     if (!b) this.box = [y0, y1]; else { b[0] = Math.min(b[0], y0); b[1] = Math.max(b[1], y1); }
   },
@@ -136,7 +154,7 @@ const MapGL = {
     const gl = this.gl, cv = this.canvas, W = Math.round(w * dpr), H = Math.round(h * dpr);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     gl.viewport(0, 0, W, H);
-    this.flush(); this.palette();
+    this.expireFresh(); this.flush(); this.palette();
     const g = this.g;
     const vkey = [view.scale, view.ox, view.oy, W, H, dpr, this.landBuf.n].join();
     if (vkey !== this.layerKey) { this.layerKey = vkey; this.renderTerrain(view, w, h, dpr, W, H); }
@@ -173,7 +191,7 @@ const MapGL = {
     // 4) land: territory over the cached terrain layer
     const pl = this.progLand; uni(pl);
     gl.uniform1f(pl.u.uOverlay, theme.overlay); gl.uniform1f(pl.u.uSepia, theme.sepia);
-    gl.uniform3fv(pl.u.uInk, theme.ink);
+    gl.uniform3fv(pl.u.uInk, theme.ink); gl.uniform1f(pl.u.uNowU, (performance.now() / 40) % 256); gl.uniform1f(pl.u.uFreshU, this.FRESH_MS / 40);
     this.bindTex(pl, 'uLayer', this.layer, 0); this.bindTex(pl, 'uOwn', this.tOwn, 2); this.bindTex(pl, 'uPal', this.tPal, 3);
     gl.stencilFunc(gl.NOTEQUAL, 0, 0x7f); quad(pl);
     gl.disable(gl.STENCIL_TEST);
@@ -284,7 +302,12 @@ void main() {
   // every frame: territory tint and borders over the cached terrain
   FS_LAND: `
 uniform sampler2D uLayer, uOwn, uPal;
-uniform float uOverlay; uniform vec3 uInk;
+uniform float uOverlay, uNowU, uFreshU; uniform vec3 uInk;
+// 1 right after a tile was captured, fading to 0; bilinear across the 4 nearest tiles so the front fades smoothly
+float freshT(ivec2 c) { c = clamp(c, ivec2(0), ivec2(uCells) - 1); vec4 t = texelFetch(uOwn, c, 0); int fl = int(t.b * 255. + .5);
+  if ((fl & 2) == 0) return 0.; float age = mod(uNowU - t.a * 255. + 256., 256.); return clamp(1. - age / uFreshU, 0., 1.); }
+float fresh(vec2 p) { vec2 q = p - .5, b = floor(q), f = q - b; ivec2 B = ivec2(b);
+  return mix(mix(freshT(B), freshT(B + ivec2(1, 0)), f.x), mix(freshT(B + ivec2(0, 1)), freshT(B + ivec2(1, 1)), f.x), f.y); }
 const int NONE = 65535;
 int idAt(ivec2 c) { c = clamp(c, ivec2(0), ivec2(uCells) - 1); vec4 t = texelFetch(uOwn, c, 0); return int(t.r * 255. + .5) + 256 * int(t.g * 255. + .5); }
 // owner at p (tile units) with a bilinear majority vote, so borders are smooth curves instead of square tiles
@@ -320,8 +343,10 @@ void main() {
     vec3 oc = pal(id).rgb;
     float lum = dot(alb, vec3(.299, .587, .114));
     vec3 grey = mix(alb, vec3(lum), .7) * (.75 + .5 * (lum - .45)); // terrain keeps its light and dark, loses its hue
-    col = mix(grey * 1.12, oc, uOverlay + band * .2);
+    float fr = fresh(p); fr = fr * fr * (3. - 2. * fr);
+    col = mix(grey * 1.12, oc, (uOverlay + band * .2) * (1. - .8 * fr));   // new land: the colour soaks in
     col *= .92 + .08 * (lum / .5 - 1.);
+    col += (oc * .55 + .25) * fr * .5;                                       // and the front glows for a moment
   }
   col *= shade;
   col = sepia(col, uSepia);

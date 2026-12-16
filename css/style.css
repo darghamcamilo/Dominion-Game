@@ -49,6 +49,8 @@ b { font-weight: var(--fw-bold); }
 .tb-name b { overflow: hidden; text-overflow: ellipsis; }
 .tb-stat { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); border-right: 1px solid var(--line); min-width: 104px; }
 .tb-stat b { font-size: 18px; font-weight: 800; display: block; line-height: 1.1; letter-spacing: -.02em; }
+.tb-stat b.up { animation: numUp .7s var(--ease-out); } .tb-stat b.down { animation: numDown .7s var(--ease-out); }
+@keyframes numUp { 20% { color: var(--good); scale: 1.08; } } @keyframes numDown { 20% { color: var(--bad); scale: 1.08; } }
 .tb-stat .fill { width: 64px; height: 4px; border-radius: 2px; background: var(--paper3); overflow: hidden; margin-top: 4px; }
 .tb-stat .fill i { display: block; height: 100%; background: linear-gradient(90deg, var(--good), #49b06d); transition: width var(--dur-3) var(--ease-out); }
 #topbar .gold .ico, .ico.gold { color: var(--gold); }

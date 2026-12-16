@@ -4,7 +4,7 @@
 const Save = {
   VERSION: 1, META_KEY: 'dominion.saves.meta', AUTO: 'auto',
   COUNTRY_DERIVED: ['border', 'coast', 'coastArr', 'tiles', 'weight', 'sx', 'sy', 'farW', 'away', 'fx', 'label', 'bfxc', 'bfxv'],
-  SKIP: new Set(['cands', 'tgt', 'scan', 'firing', 'stuck', 'labA', 'ang']), // transient fields, rebuilt or recomputed on load
+  SKIP: new Set(['cands', 'tgt', 'scan', 'firing', 'stuck', 'labA', 'ang', '_a']), // transient fields, rebuilt or recomputed on load
 
   // ---------------------------------------------------------------- storage (IndexedDB, else localStorage)
   db: null, idb: null,
