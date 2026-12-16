@@ -153,13 +153,25 @@ const MapView = {
     this.clampView(); this.dirty = true;
   },
   bindInput() {
-    const c = this.canvas; let drag = null, moved = false;
+    const c = this.canvas; let drag = null, moved = false, lastTap = null, press = null;
+    const fire = (e, x, y) => { // the round command menu: double click, right click or long press
+      if (!this.onDouble) return;
+      this.onDouble(this.pick(x, y), { clientX: e.clientX, clientY: e.clientY, x, y }, this.zoneAt(x, y));
+    };
     c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
-    c.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy }; moved = false; c.setPointerCapture(e.pointerId); });
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); fire(e, e.offsetX, e.offsetY); });
+    c.addEventListener('dblclick', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy }; moved = false; c.setPointerCapture(e.pointerId);
+      clearTimeout(press);
+      const ox = e.offsetX, oy = e.offsetY, ev = { clientX: e.clientX, clientY: e.clientY };
+      press = setTimeout(() => { if (drag && !moved) { drag.long = true; fire(ev, ox, oy); } }, 550);
+    });
     c.addEventListener('pointermove', (e) => {
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+        if (Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearTimeout(press); }
         if (moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.clampView(); this.dirty = true; c.style.cursor = 'grabbing'; }
         return;
       }
@@ -169,14 +181,22 @@ const MapView = {
       c.style.cursor = (hit || this.fleetAt(e.offsetX, e.offsetY)) ? 'pointer' : 'default';
     });
     c.addEventListener('pointerup', (e) => {
-      c.style.cursor = 'default';
-      if (drag && !moved) {
-        const f = this.fleetAt(e.offsetX, e.offsetY);
-        if (f && this.onFleet) this.onFleet(f, e);
-        else if (this.onClick) this.onClick(this.pick(e.offsetX, e.offsetY), e, this.zoneAt(e.offsetX, e.offsetY));
+      c.style.cursor = 'default'; clearTimeout(press);
+      if (drag && !moved && !drag.long && e.button !== 2) {
+        const now = performance.now();
+        // two taps within 320 ms and 22 px count as a double click (works for mouse, pen and touch)
+        if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 22) {
+          lastTap = null; fire(e, e.offsetX, e.offsetY);
+        } else {
+          lastTap = { t: now, x: e.clientX, y: e.clientY };
+          const f = this.fleetAt(e.offsetX, e.offsetY);
+          if (f && this.onFleet) this.onFleet(f, e);
+          else if (this.onClick) this.onClick(this.pick(e.offsetX, e.offsetY), e, this.zoneAt(e.offsetX, e.offsetY));
+        }
       }
       drag = null;
     });
+    c.addEventListener('pointercancel', () => { drag = null; clearTimeout(press); });
     c.addEventListener('pointerleave', () => { if (this.hover) { this.hover = null; this.dirty = true; } if (this.onHover) this.onHover(null); });
   },
   pick(sx, sy) { return this.regionAtWorld(...this.toWorld(sx, sy)); },

@@ -234,6 +234,7 @@
       // who attacks: whoever's soil the line is on defends; at the border the more offensive strategy attacks
       let inv;
       if (f.L > 0) inv = f.x; else if (f.L < 0) inv = f.y;
+      else if (f.focus && (f.focus[f.x] || f.focus[f.y])) inv = f.focus[f.x] ? f.x : f.y; // a direct attack order
       else {
         const ox = sx.atk >= 0.9, oy = sy.atk >= 0.9;
         if (!ox && !oy) { this.skirmish(war, f); return; }

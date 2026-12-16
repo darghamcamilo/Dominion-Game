@@ -525,7 +525,7 @@ const World = {
     for (const [x, y, r, seed] of this.visMills || []) this.drawMill(ctx, x, y, r, seed);
     this.updateSmoke(ctx, mv, dt, s);
   },
-  shipLen(s, big) { return U.clamp(9 * Math.pow(s, 0.5), 9, 40) * (big || 1); },
+  shipLen(s, big) { return U.clamp(12 * Math.pow(s, 0.58), 11, 72) * (big || 1); },
   drawWake(ctx, x, y, a, len, wid, speed) {
     if (speed <= 0.01) return;
     ctx.save(); ctx.translate(x, y); ctx.rotate(a);
@@ -572,7 +572,7 @@ const World = {
   drawTrains(ctx, mv, s) {
     if (s < 2.4) return;
     const railway = this.tier === 'steam' || this.tier === 'modern';
-    const carLen = U.clamp(2.6 * Math.pow(s, 0.62), 5, 22);
+    const carLen = U.clamp(3.2 * Math.pow(s, 0.66), 6, 30);
     const runs = this.rails.map((r) => ({ track: r.track, seed: r.a.seed + r.b.seed })).concat((this.landTracks || []).map((l, i) => ({ track: l.track, seed: 0.5 + i * 0.13, main: true })));
     for (const run of runs) {
       const tr = run.track; if (tr.len < 0.02) continue;

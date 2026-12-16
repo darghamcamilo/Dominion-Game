@@ -293,3 +293,31 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .row.slot { justify-content: flex-start; }
 .row.slot b { min-width: 74px; }
 .row.slot small { flex: 1; text-align: left; }
+
+/* ---- round command menu (double click, right click or long press on the map) ---- */
+.radial { position: fixed; z-index: 60; width: 0; height: 0; pointer-events: none; }
+.radial > * { pointer-events: auto; }
+.rad-ripple { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(255,255,255,.9);
+  box-shadow: 0 0 0 2px rgba(0,0,0,.25); animation: radRipple .5s ease-out forwards; pointer-events: none; }
+@keyframes radRipple { from { transform: scale(.3); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+.rad-title { position: absolute; left: 50%; top: -128px; transform: translateX(-50%); white-space: nowrap; background: var(--ink); color: #fff;
+  font: 600 12.5px var(--body, sans-serif); padding: 4px 10px; border-radius: 999px; box-shadow: var(--shadow); pointer-events: none; }
+.rad-x { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,.9);
+  background: rgba(30,30,30,.82); color: #fff; display: grid; place-items: center; cursor: pointer; animation: radIn .18s ease-out; }
+.rad-btn { position: absolute; left: -26px; top: -26px; width: 52px; height: 52px; border-radius: 50%; border: 3px solid #fff; cursor: pointer;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 70%, #fff), var(--c) 60%, color-mix(in srgb, var(--c) 70%, #000));
+  color: #fff; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(0,0,0,.35); animation: radIn .2s cubic-bezier(.3,1.5,.6,1) both; }
+.rad-btn:hover { filter: brightness(1.12); box-shadow: 0 0 0 4px rgba(255,255,255,.5), 0 6px 16px rgba(0,0,0,.4); }
+.rad-btn.off { filter: grayscale(.8) brightness(.8); cursor: not-allowed; }
+.rad-tip { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--ink); color: #fff; font-size: 12px;
+  padding: 3px 8px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.rad-btn:hover .rad-tip { opacity: 1; }
+@keyframes radIn { from { opacity: 0; scale: .4; } to { opacity: 1; scale: 1; } }
+
+/* ---- weapons on a war front ---- */
+.arms { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.arm { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; border: 1.5px solid var(--line2); background: var(--paper);
+  color: var(--ink2); font-size: 12.5px; cursor: pointer; }
+.arm.on { background: #a23a31; border-color: #7a241d; color: #fff; }
+.arm.locked { opacity: .4; cursor: not-allowed; }
+.arm:disabled.on { cursor: default; }
