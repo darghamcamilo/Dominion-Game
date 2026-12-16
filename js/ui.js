@@ -2,7 +2,7 @@
 // feedback pings, bottom bar (troop slider, auto attack, warship), Tech + Menu dropdowns, victory screen.
 // Icon names show on hover (desktop) or long press (touch) via data-tip.
 const UI = {
-  actions: {}, pop: null, menuFor: 0, menuCell: -1, tagFor: 0, tagCell: -1, overShown: false, askCd: {}, confirmFor: 0,
+  actions: {}, pop: null, panels: { build: false, tech: false }, menuFor: 0, menuCell: -1, tagFor: 0, tagCell: -1, overShown: false, askCd: {}, confirmFor: 0,
   on(name, fn) { this.actions[name] = fn; },
   act(name, arg) { const f = this.actions[name]; if (f) f(arg); },
   get S() { return G.S; },
@@ -15,7 +15,7 @@ const UI = {
       const el = e.target.closest('[data-tip]');
       clearTimeout(timer);
       if (el) timer = setTimeout(() => { held = el; el.classList.add('tipshow'); setTimeout(() => el.classList.remove('tipshow'), 1400); }, 450);
-      if (!e.target.closest('#radial, #pop, #topbar, #tag, #bubbles, #modal, #bottom, #warbar') && e.target.id !== 'map') { this.closeRadial(); this.closePop(); }
+      if (!e.target.closest('#radial, #pop, #topbar, #tag, #bubbles, #modal, #bottom, #warbar, #buildbar, #techpanel') && e.target.id !== 'map') { this.closeRadial(); this.closePop(); }
     });
     document.addEventListener('pointerup', () => clearTimeout(timer));
     document.addEventListener('pointercancel', () => clearTimeout(timer));
@@ -34,7 +34,7 @@ const UI = {
       if (!G.S || Main.mode !== 'game') return;
       if (e.code === 'Space') { e.preventDefault(); this.act('pause'); }
       const k = '1234'.indexOf(e.key); if (k >= 0) this.act('speed', CONFIG.speeds[k]);
-      if (e.key === 'Escape') this.closeAll();
+      if (e.key === 'Escape') this.escape();
     });
     this.bindActions();
   },
@@ -51,14 +51,16 @@ const UI = {
       <div class="tb-stat world" data-tip="World control">${Icons.svg('globe', 22)}<b id="tb-world">0%</b></div>
       <div class="tb-speed" id="tb-speed"></div>
       <div class="tb-tools">
-        <button data-act="pop" data-arg="tech" data-tip="Tech">${Icons.svg('flask', 20)}</button>
+        <button data-act="panel" data-arg="tech" id="tg-tech" data-tip="Tech">${Icons.svg('flask', 20)}</button>
         <button data-act="pop" data-arg="menu" data-tip="Menu">${Icons.svg('gear', 20)}</button>
       </div>`;
     U.byId('bottom').innerHTML = `
       <div class="slider" data-tip="Troops per attack">${Icons.svg(E.unitArt, 20)}<input type="range" id="share" min="10" max="100" step="5" value="${Math.round(S.share * 100)}"><b id="sl-pct"></b><small id="sl-n"></small></div>
       <button class="ibtn" data-act="auto" id="btn-auto" data-tip="Auto attack">${Icons.svg('bolt', 24)}</button>
-      <button class="ibtn wide" data-act="warship" id="btn-ship" data-tip="${U.esc(E.ships.war)}">${Icons.svg('ship', 22)}<small id="ship-cost"></small></button>`;
+      <button class="ibtn" data-act="panel" data-arg="build" id="tg-build" data-tip="Build">${Icons.svg('hammer', 24)}</button>`;
+    this.loadPanels();
     this.closeAll();
+    this.applyPanels();
     U.byId('bubbles').innerHTML = ''; U.byId('pings').innerHTML = '';
     this.setShare(S.share * 100);
     this.update();
@@ -82,10 +84,8 @@ const UI = {
     const box = U.byId('tb-speed'); if (box.dataset.k !== sp) { box.dataset.k = sp; box.innerHTML = sp; }
     this.updateShare();
     U.byId('btn-auto').classList.toggle('on', !!P.autoAttack);
-    const sb = U.byId('btn-ship');
-    sb.disabled = !P.coast.size || P.warships >= CONFIG.warships.max;
-    U.byId('ship-cost').textContent = P.coast.size ? U.num(G.warshipCost(P)) : '';
-    sb.classList.toggle('poor', P.gold < G.warshipCost(P));
+    if (this.panels.build) this.renderBuild();
+    if (this.panels.tech && (S.ticks % 5 === 0 || this.techDirty)) this.renderTech();
     this.renderWar();
     this.renderBubbles();
     if (this.tagFor) this.renderTag();
@@ -166,6 +166,47 @@ const UI = {
     setTimeout(() => el.remove(), 700);
   },
   closeAll() { this.closeRadial(); this.closePop(); this.hideTag(); },
+  // Escape: close the round menu, tag and gear menu first; if none was open, close the panels.
+  escape() {
+    const transient = this.menu || this.pop || this.tagFor;
+    this.closeAll();
+    if (!transient) { this.setPanel('build', false); this.setPanel('tech', false); }
+  },
+
+  // ---------------------------------------------------------------- toggle panels (build toolbar, tech), state remembered
+  loadPanels() { try { Object.assign(this.panels, JSON.parse(localStorage.getItem('dominion.panels') || '{}')); } catch (e) { /* ignore */ } },
+  setPanel(id, open) {
+    this.panels[id] = !!open;
+    try { localStorage.setItem('dominion.panels', JSON.stringify(this.panels)); } catch (e) { /* private mode */ }
+    this.applyPanels();
+  },
+  applyPanels() {
+    for (const id of ['build', 'tech']) {
+      const el = U.byId(id === 'build' ? 'buildbar' : 'techpanel'), on = this.panels[id];
+      el.classList.toggle('hidden', !on);
+      const t = U.byId('tg-' + id); if (t) t.classList.toggle('on', on);
+    }
+    if (this.panels.build) this.renderBuild();
+    if (this.panels.tech) this.renderTech();
+  },
+  renderBuild() {
+    const P = this.P, el = U.byId('buildbar'), cost = G.warshipCost(P);
+    const k = [P.coast.size, P.warships, cost, P.gold >= cost].join();
+    if (el.dataset.k === k) return;
+    el.dataset.k = k;
+    el.innerHTML = `<button class="ibtn wide ${P.gold < cost ? 'poor' : ''}" data-act="warship" ${!P.coast.size || P.warships >= CONFIG.warships.max ? 'disabled' : ''} data-tip="${U.esc(G.E.ships.war)}">${Icons.svg('ship', 22)}<small>${U.num(cost)}</small></button>
+      <button class="ibtn close" data-act="panel" data-arg="build" data-tip="Close">${Icons.svg('close', 16)}</button>`;
+  },
+  renderTech() {
+    this.techDirty = false;
+    const P = this.P;
+    U.byId('techpanel').innerHTML = `<div class="ph">${Icons.svg('flask', 20)}<span></span><button class="x" data-act="panel" data-arg="tech" data-tip="Close">${Icons.svg('close', 16)}</button></div>
+      <div class="pb">` + CONFIG.tech.map((t, i) => {
+        const own = P.techs[i], cost = G.techCost(P, i);
+        return `<div class="tech ${own ? 'owned' : ''} ${i >= 6 ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
+          ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
+      }).join('') + '</div>';
+  },
   attack(cell, x, y) {
     const S = this.S, P = S.player;
     const r = G.attack(P, cell, G.sendTroops(P, S.share));
@@ -253,11 +294,12 @@ const UI = {
     const done = () => { this.closeRadial(); this.popDirty = true; this.update(); };
     const no = (o) => G.event('no', o);
     this.on('pop', (id) => this.openPop(this.pop === id ? null : id));
+    this.on('panel', (id) => this.setPanel(id, !this.panels[id]));
     this.on('pause', () => { this.S.paused = !this.S.paused; this.popDirty = true; this.update(); });
     this.on('speed', (s) => { this.S.speed = +s; this.S.paused = false; this.update(); });
     this.on('auto', () => { const p = this.P; p.autoAttack = !p.autoAttack; this.update(); });
-    this.on('warship', () => { const r = G.buildWarship(P()); if (!r.ok) { const b = U.byId('btn-ship').getBoundingClientRect(); this.ping(b.left + b.width / 2, b.top, 'coin'); } this.update(); });
-    this.on('buyTech', (t) => { const r = G.buyTech(P(), +t); if (r.ok) Sound.play('capture'); this.popDirty = true; this.update(); });
+    this.on('warship', () => { const r = G.buildWarship(P()); if (!r.ok) { const el = document.querySelector('#buildbar [data-act=warship]'); if (el) { const b = el.getBoundingClientRect(); this.ping(b.left + b.width / 2, b.top, 'coin'); } } this.update(); });
+    this.on('buyTech', (t) => { const r = G.buyTech(P(), +t); if (r.ok) Sound.play('capture'); this.techDirty = true; this.update(); });
     this.on('offerYes', (id) => { G.answer(+id, true); this.update(); });
     this.on('offerNo', (id) => { G.answer(+id, false); this.update(); });
     // round menu
@@ -289,7 +331,7 @@ const UI = {
     this.on('r-close', () => this.closeRadial());
     this.on('r-claim', (cell) => { const [x, y] = MapView.cellScreen(+cell); this.closeRadial(); this.attack(+cell, x, y); });
     this.on('r-auto', () => { this.P.autoAttack = !this.P.autoAttack; done(); });
-    this.on('r-tech', () => { this.closeRadial(); this.openPop('tech'); });
+    this.on('r-tech', () => { this.closeRadial(); this.setPanel('tech', true); });
     this.on('r-shiphere', () => { const r = G.buildWarship(P()); if (!r.ok) this.ping(...MapView.cellScreen(this.menuCell), 'coin'); done(); });
     this.on('r-peace', (o) => {
       o = +o; const r = G.rel(P(), o);
@@ -319,13 +361,7 @@ const UI = {
     this.popDirty = false;
     const el = U.byId('pop'), S = this.S, P = this.P;
     el.className = this.pop;
-    if (this.pop === 'tech') {
-      el.innerHTML = CONFIG.tech.map((t, i) => {
-        const own = P.techs[i], cost = G.techCost(P, i);
-        return `<div class="tech ${own ? 'owned' : ''} ${i >= 6 ? 'top' : ''}"><div class="tt"><b>${U.esc(G.E.tech[i])}</b><small>${t.text}</small></div>
-          ${own ? `<span class="done">${Icons.svg('check', 18)}</span>` : `<button class="buy ${P.gold < cost ? 'poor' : ''}" data-act="buyTech" data-arg="${i}">${Icons.svg('coin', 14)}${U.num(cost)}</button>`}</div>`;
-      }).join('');
-    } else if (this.pop === 'menu') {
+    if (this.pop === 'menu') {
       el.innerHTML = `<button class="ibtn" data-act="pause" data-tip="${S.paused ? 'Resume' : 'Pause'}">${Icons.svg(S.paused ? 'play' : 'pause', 22)}</button>
         <button class="ibtn" data-act="sound" data-tip="Sound">${Icons.svg(Sound.on ? 'sound' : 'mute', 22)}</button>
         <button class="ibtn" data-act="restart" data-tip="Restart">${Icons.svg('restart', 22)}</button>
