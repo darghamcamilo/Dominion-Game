@@ -498,7 +498,7 @@
       const d = G.armsFor(me).find((x) => x.war === w.id), A = w.leadA, B = w.leadB;
       const now = d ? (d.side === 'both' ? 'Selling to both' : `Selling to ${name(d.side === 'a' ? A : B)}`) + ` · +${U.money(G.armsIncome(d))}/day` : '';
       return `<div class="row"><b>${UI.countryLink(A)} vs ${UI.countryLink(B)}</b>${now ? `<small class="pos">${U.esc(now)}</small>` : ''}</div>
-        <div class="btnrow">${UI.btn('Arm ' + name(A), 'arms', w.id + ':a', { cls: 'sm' + (d && d.side === 'a' ? ' primary' : '') })}${UI.btn('Arm ' + name(B), 'arms', w.id + ':b', { cls: 'sm' + (d && d.side === 'b' ? ' primary' : '') })}${UI.btn('Both sides', 'arms', w.id + ':both', { cls: 'sm' + (d && d.side === 'both' ? ' primary' : ''), tip: 'Twice the money, but each month there is a 12% chance both find out' })}${d ? UI.btn('Stop', 'arms', w.id + ':stop', { cls: 'sm' }) : ''}</div>`;
+        <div class="btnrow">${UI.btn('Arm ' + U.esc(name(A)), 'arms', w.id + ':a', { cls: 'sm' + (d && d.side === 'a' ? ' primary' : '') })}${UI.btn('Arm ' + U.esc(name(B)), 'arms', w.id + ':b', { cls: 'sm' + (d && d.side === 'b' ? ' primary' : '') })}${UI.btn('Both sides', 'arms', w.id + ':both', { cls: 'sm' + (d && d.side === 'both' ? ' primary' : ''), tip: 'Twice the money, but each month there is a 12% chance both find out' })}${d ? UI.btn('Stop', 'arms', w.id + ':stop', { cls: 'sm' }) : ''}</div>`;
     }).join('');
     return UI.section('Arms deals', `<p class="hint">Sell weapons into other people's wars: earn 3% of the buyer's income every day, and they fight 8% harder. The buyer likes you more, the other side less.</p>${rows}`, 'swords');
   } });
