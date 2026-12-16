@@ -477,9 +477,11 @@ const World = {
   drawCityLabels(ctx, mv) {
     if (!this.visCities) return;
     const s = mv.view.scale / mv.fit, T = mv.T;
-    const fam = G.E.theme === 'parchment' ? "'Cinzel', Georgia, serif" : "'Fredoka', system-ui, sans-serif";
+    const fam = G.E.theme === 'parchment' ? "'Cinzel', Georgia, serif" : "'Inter', 'Segoe UI', system-ui, sans-serif";
     const boxes = [];
+    this.cityBoxes = boxes; // country names use these to slide off cities
     const list = this.visCities.slice().sort((a, b) => (b.capital - a.capital) || (a.c.cls - b.c.cls));
+    for (const v of list) if (v.drawn && v.R) boxes.push([v.x - v.R * 0.8, v.y - v.R * 0.8, v.x + v.R * 0.8, v.y + v.R * 0.8, 1]);
     for (const v of list) {
       const { c, x, y, R, capital } = v;
       if (!v.drawn) { // dot marker
@@ -495,7 +497,7 @@ const World = {
       ctx.font = `${capital ? 600 : 500} ${px.toFixed(1)}px ${fam}`;
       const tw = ctx.measureText(c.name).width, ty = y + (v.drawn ? R * 0.9 + px * 0.7 : px * 0.95);
       const box = [x - tw / 2 - 2, ty - px / 2, x + tw / 2 + 2, ty + px / 2];
-      if (boxes.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
+      if (boxes.some((b) => !b[4] && !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
       boxes.push(box);
       ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
       ctx.lineWidth = 3; ctx.strokeStyle = T.halo; ctx.strokeText(c.name, x, ty);
@@ -744,7 +746,7 @@ const World = {
       }
       // name tag: flag colour, size, and the country code for foreign navies
       const n = Math.round(G.fleetSize(f)), label = (f.owner === P ? '' : c.name.slice(0, 3).toUpperCase() + ' ') + n;
-      ctx.font = "600 10.5px 'Fredoka', system-ui, sans-serif";
+      ctx.font = "600 10.5px 'Inter', 'Segoe UI', system-ui, sans-serif";
       const tw = ctx.measureText(label).width + 18, th = 15, tx = (minx + maxx) / 2 - tw / 2, ty = maxy + 3;
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1;
       mv.roundRect(ctx, tx, ty, tw, th, 7.5); ctx.fillStyle = f.owner === P ? 'rgba(253,243,208,.95)' : enemy ? 'rgba(246,210,205,.95)' : 'rgba(243,241,234,.95)'; ctx.fill();

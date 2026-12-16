@@ -1,6 +1,8 @@
 // Hand-drawn icon set (24x24, 2px round strokes) used across the UI, plus canvas glyphs for the map.
 const Icons = {
   P: {
+    ff2: '<path d="M4 6.5l7 5.5-7 5.5zM12.5 6.5l7 5.5-7 5.5z"/>',
+    ff3: '<path d="M2.5 7l5.5 5-5.5 5zM9.3 7l5.5 5-5.5 5zM16 7l5.5 5-5.5 5z"/>',
     coin: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 9.5c0-1 1.1-1.8 2.5-1.8s2.5.8 2.5 1.8-1.1 1.6-2.5 1.9-2.5.9-2.5 2 1.1 1.8 2.5 1.8 2.5-.8 2.5-1.8"/>',
     trend: '<path d="M3.5 16.5l5.5-5.5 4 4 7.5-7.5"/><path d="M15 7.5h5.5V13"/>',
     heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/>',
