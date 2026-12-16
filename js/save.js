@@ -3,7 +3,7 @@
 // A save holds the whole game state; things derived from it (borders, coasts, labels, bonuses) are rebuilt on load.
 const Save = {
   VERSION: 1, META_KEY: 'dominion.saves.meta', AUTO: 'auto',
-  COUNTRY_DERIVED: ['border', 'coast', 'coastArr', 'tiles', 'weight', 'sx', 'sy', 'farW', 'away', 'fx', 'label'],
+  COUNTRY_DERIVED: ['border', 'coast', 'coastArr', 'tiles', 'weight', 'sx', 'sy', 'farW', 'away', 'fx', 'label', 'bfxc', 'bfxv'],
   SKIP: new Set(['cands', 'tgt', 'scan', 'firing', 'stuck']), // transient fields, rebuilt or recomputed on load
 
   // ---------------------------------------------------------------- storage (IndexedDB, else localStorage)
@@ -104,7 +104,7 @@ const Save = {
     };
     const st = { v: this.VERSION, era: G.eraId };
     for (const k of Object.keys(S)) {
-      if (k === 'C' || k === 'owner' || k === 'D' || k === 'pending' || k === 'routes' || k === 'searches') continue;
+      if (k === 'C' || k === 'owner' || k === 'D' || k === 'pending' || k === 'routes' || k === 'searches' || k === 'bAt') continue;
       st[k] = enc(S[k]);
     }
     st.routes = S.routes.map((r) => enc(r, true));

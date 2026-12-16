@@ -271,6 +271,7 @@ const MapView = {
         case 'troops': Draw.badge(ctx, x, y + rise, 13 * pop, '#3c9a58', 'arrow'); break;
         case 'no': Draw.badge(ctx, x, y + rise, 12 * pop, '#8b919a', 'x'); break;
         case 'gold': Draw.coin(ctx, x, y - 30 + rise * 2, 14 * pop); MapView.text(ctx, '+' + U.num(f.data.amount), x, y - 52 + rise * 2, 15, '#7a5600', 'rgba(255,248,220,.95)', 700); break;
+        case 'build': { ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 8 + p * 26, 0, 7); ctx.stroke(); break; }
         case 'sink': {
           ctx.strokeStyle = f.data.good ? '#ffffff' : '#cf4538'; ctx.lineWidth = 2.5;
           for (let k = 0; k < 2; k++) { ctx.beginPath(); ctx.arc(x, y, 4 + (p + k * 0.3) * 22, 0, 7); ctx.stroke(); }
@@ -318,6 +319,7 @@ const MapView = {
     ctx.drawImage(this.tlayer, 0, 0);
     ctx.setTransform(d, 0, 0, d, 0, 0);
     this.drawRoutes(ctx);
+    this.drawBuildings(ctx);
     this.drawShips(ctx);
     this.drawLabels(ctx);
     this.dirty = false;
@@ -421,6 +423,31 @@ const MapView = {
       if (sh.kind === 'boat' && z > 2.5) this.text(ctx, U.num(sh.troops), x, y - size * 1.3, 10, '#fff', 'rgba(0,0,0,.6)', 600);
     }
   },
+  // Buildings: round icons in the owner's colour, sized with zoom; level badge and defence radius when zoomed in.
+  drawBuildings(ctx) {
+    const S = G.S; if (!S.buildings) return;
+    const z = this.view.scale / this.fit, r = U.clamp(3.2 + z * 1.5, 4.5, 13), g = G.g;
+    if (z > 2.5) {
+      ctx.save(); ctx.setLineDash([4, 4]); ctx.lineWidth = 1.2;
+      for (const b of S.buildings) {
+        if (b.type !== 'defense') continue;
+        const [x, y] = this.cellScreen(b.cell); const rr = CONFIG.buildings.defense.radius * g.cs * this.view.scale;
+        if (x < -rr || y < -rr || x > this.w + rr || y > this.h + rr) continue;
+        ctx.strokeStyle = S.C[b.owner].color; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    const now = S.time;
+    for (const b of S.buildings) {
+      const [x, y] = this.cellScreen(b.cell);
+      if (x < -20 || y < -20 || x > this.w + 20 || y > this.h + 20) continue;
+      Draw.building(ctx, x, y, r * (b.capital ? 1.15 : 1), b.type, S.C[b.owner].color, z > 2.2 ? b.level : 1, b.capital, b.off > now, b.blockaded);
+      if (b.hp < CONFIG.buildings.hp && z > 2) { ctx.fillStyle = '#cf4538'; ctx.fillRect(x - r, y + r + 2, 2 * r * Math.max(0, b.hp) / CONFIG.buildings.hp, 2.5); }
+    }
+    if (typeof UI !== 'undefined' && UI.placing && UI.placing !== 'warship') {
+      // placement hint: highlight your own spots that are free
+    }
+  },
   drawLabels(ctx) {
     const S = G.S, T = this.T, g = G.g, px = g.cs * this.view.scale;
     for (const c of S.C) {
@@ -497,8 +524,30 @@ const Ships = {
   },
 };
 
-// Small canvas drawings for map animations.
+// Small canvas drawings for map animations and buildings.
 const Draw = {
+  building(ctx, x, y, r, type, color, level, capital, off, blockaded) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.22); ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(20,20,20,.65)'; ctx.beginPath(); ctx.arc(x, y, r + ctx.lineWidth, 0, 7); ctx.stroke();
+    const k = r * 0.55; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff'; ctx.lineWidth = Math.max(1.1, r * 0.17); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (type === 'city') { ctx.rect(x - k, y - k * 0.1, k * 0.6, k); ctx.rect(x - k * 0.3, y - k * 0.9, k * 0.6, k * 1.8); ctx.rect(x + k * 0.4, y - k * 0.4, k * 0.6, k * 1.3); }
+    else if (type === 'factory') { ctx.moveTo(x - k, y + k * 0.8); ctx.lineTo(x - k, y - k * 0.1); ctx.lineTo(x - k * 0.3, y + k * 0.3); ctx.lineTo(x - k * 0.3, y - k * 0.1); ctx.lineTo(x + k * 0.4, y + k * 0.3); ctx.lineTo(x + k * 0.4, y - k * 0.9); ctx.lineTo(x + k, y - k * 0.9); ctx.lineTo(x + k, y + k * 0.8); ctx.closePath(); }
+    else if (type === 'port') { ctx.arc(x, y - k * 0.65, k * 0.25, 0, 7); ctx.moveTo(x, y - k * 0.4); ctx.lineTo(x, y + k * 0.9); ctx.moveTo(x - k * 0.5, y - k * 0.1); ctx.lineTo(x + k * 0.5, y - k * 0.1); ctx.moveTo(x - k * 0.85, y + k * 0.25); ctx.quadraticCurveTo(x - k * 0.6, y + k * 0.95, x, y + k * 0.9); ctx.quadraticCurveTo(x + k * 0.6, y + k * 0.95, x + k * 0.85, y + k * 0.25); }
+    else if (type === 'airbase') { ctx.moveTo(x, y - k); ctx.lineTo(x, y + k); ctx.moveTo(x - k, y + k * 0.1); ctx.lineTo(x, y - k * 0.25); ctx.lineTo(x + k, y + k * 0.1); ctx.moveTo(x - k * 0.45, y + k * 0.9); ctx.lineTo(x, y + k * 0.65); ctx.lineTo(x + k * 0.45, y + k * 0.9); }
+    else if (type === 'defense') { ctx.moveTo(x, y - k); ctx.lineTo(x + k * 0.85, y - k * 0.6); ctx.lineTo(x + k * 0.75, y + k * 0.3); ctx.quadraticCurveTo(x + k * 0.4, y + k * 0.85, x, y + k); ctx.quadraticCurveTo(x - k * 0.4, y + k * 0.85, x - k * 0.75, y + k * 0.3); ctx.lineTo(x - k * 0.85, y - k * 0.6); ctx.closePath(); }
+    (type === 'city' || type === 'factory') ? ctx.fill() : ctx.stroke();
+    if (capital) { MapView.star(ctx, x + r * 0.85, y - r * 0.85, Math.max(3.5, r * 0.5), '#ffcd3c', '#5a4300'); }
+    if (level > 1) {
+      ctx.beginPath(); ctx.arc(x + r * 0.85, y + r * 0.85, Math.max(5, r * 0.45), 0, 7); ctx.fillStyle = '#22262b'; ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.max(7, r * 0.6)}px Fredoka, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(level, x + r * 0.85, y + r * 0.88);
+    }
+    if (off) { ctx.globalAlpha = 0.65; ctx.fillStyle = '#39ff88'; for (let s = 0; s < 4; s++) ctx.fillRect(x - r + Math.random() * 2 * r, y - r + Math.random() * 2 * r, r * 0.7, 2); }
+    if (blockaded) { ctx.globalAlpha = 1; ctx.strokeStyle = '#cf4538'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, r + 4, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x - r - 3, y - r - 3); ctx.lineTo(x + r + 3, y + r + 3); ctx.stroke(); }
+    ctx.restore();
+  },
   flag(ctx, x, y, s, color, width, t) {
     const w = s * Math.max(0.08, width), h = s * 0.62, wave = Math.sin(t / 120) * s * 0.06;
     ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, s * 0.09); ctx.strokeStyle = '#3b2f22';

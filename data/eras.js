@@ -3,7 +3,8 @@
 (function () {
   window.ERAS = {
     ancient: {
-      id: 'ancient', name: 'Ancient World', year: 100, yearLabel: '100 AD', theme: 'parchment',
+      id: 'ancient',
+      bnames: { city: 'City', factory: 'Workshop', port: 'Harbor', airbase: 'Siege Camp', defense: 'Fort' }, name: 'Ancient World', year: 100, yearLabel: '100 AD', theme: 'parchment',
       blurb: 'Rome at its height, Han China, Parthia and the Kushans. Most of the world is open land.',
       troops: 'Warriors', unitArt: 'spear', shipArt: 'galley',
       ships: { war: 'Trireme', boat: 'Transport galley', trade: 'Merchant galley' },
@@ -28,7 +29,8 @@
       },
     },
     napoleon: {
-      id: 'napoleon', name: 'Napoleonic Wars', year: 1805, yearLabel: '1805', theme: 'parchment',
+      id: 'napoleon',
+      bnames: { city: 'City', factory: 'Manufactory', port: 'Port', airbase: 'Balloon Field', defense: 'Redoubt' }, name: 'Napoleonic Wars', year: 1805, yearLabel: '1805', theme: 'parchment',
       blurb: 'The Third Coalition forms against Napoleon. Empires span the oceans.',
       troops: 'Soldiers', unitArt: 'musket', shipArt: 'sail',
       ships: { war: 'Ship of the line', boat: 'Troop transport', trade: 'East Indiaman' },
@@ -54,7 +56,8 @@
       },
     },
     greatwar: {
-      id: 'greatwar', name: 'World War I', year: 1914, yearLabel: '1914', theme: 'sepia',
+      id: 'greatwar',
+      bnames: { city: 'City', factory: 'Factory', port: 'Port', airbase: 'Airfield', defense: 'Bunker' }, name: 'World War I', year: 1914, yearLabel: '1914', theme: 'sepia',
       blurb: 'Sarajevo, June 1914. Empires armed to the teeth, one spark from war.',
       troops: 'Infantry', unitArt: 'helmet', shipArt: 'steam',
       ships: { war: 'Dreadnought', boat: 'Troopship', trade: 'Steamer' },
@@ -77,7 +80,8 @@
       },
     },
     ww2: {
-      id: 'ww2', name: 'World War II', year: 1939, yearLabel: '1939', theme: 'sepia',
+      id: 'ww2',
+      bnames: { city: 'City', factory: 'Factory', port: 'Port', airbase: 'Airbase', defense: 'Defense Post' }, name: 'World War II', year: 1939, yearLabel: '1939', theme: 'sepia',
       blurb: 'September 1939. Blitzkrieg, carriers and bombers. The whole world will be drawn in.',
       troops: 'Troops', unitArt: 'helmet', shipArt: 'steam',
       ships: { war: 'Destroyer', boat: 'Landing craft', trade: 'Liberty ship' },
@@ -101,7 +105,8 @@
       },
     },
     coldwar: {
-      id: 'coldwar', name: 'Cold War', year: 1962, yearLabel: '1962', theme: 'cold',
+      id: 'coldwar',
+      bnames: { city: 'City', factory: 'Factory', port: 'Naval Base', airbase: 'Air Force Base', defense: 'Defense Post' }, name: 'Cold War', year: 1962, yearLabel: '1962', theme: 'cold',
       blurb: 'October 1962. Two superpowers, two blocs, and a world of newly free states.',
       troops: 'Troops', unitArt: 'tank', shipArt: 'modern',
       ships: { war: 'Missile cruiser', boat: 'Landing ship', trade: 'Freighter' },
@@ -123,7 +128,8 @@
       },
     },
     modern: {
-      id: 'modern', name: 'Modern Day', year: 2026, yearLabel: '2026', theme: 'modern',
+      id: 'modern',
+      bnames: { city: 'City', factory: 'Factory', port: 'Port', airbase: 'Airbase', defense: 'Defense Post' }, name: 'Modern Day', year: 2026, yearLabel: '2026', theme: 'modern',
       blurb: 'Today. Drones over every front, trade as a weapon, and every border on the table.',
       troops: 'Troops', unitArt: 'drone', shipArt: 'modern',
       ships: { war: 'Destroyer', boat: 'Landing ship', trade: 'Container ship' },

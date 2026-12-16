@@ -145,12 +145,28 @@ const UI = {
   // ---------------------------------------------------------------- tap / menu gestures (hit = MapView.hitTest result)
   tapHit(hit, x, y) {
     this.closeRadial(); this.closePop();
+    if (this.placing) { this.place(hit, x, y); return; }
+    if (hit.building) { this.showBTag(hit.building); return; }
     if (hit.kind === 'water' || hit.cell < 0) { this.hideTag(); return; }
     this.tap(hit.cell, x, y);
+  },
+  // Build toolbar placement: tap a building icon, then tap your land.
+  place(hit, x, y) {
+    const type = this.placing, P = this.S.player;
+    if (hit.cell < 0) return;
+    const r = G.build(P, type, hit.kind === 'building' ? hit.cell : hit.cell);
+    if (r.ok) { this.setPlacing(null); this.update(); return; }
+    this.ping(x, y, { own: 'flag', sea: 'anchor', near: type, gold: 'coin' }[r.code] || 'close');
+  },
+  setPlacing(type) {
+    this.placing = type;
+    U.byId('map').style.cursor = type ? 'crosshair' : '';
+    U.byId('buildbar').dataset.k = ''; if (this.panels.build) this.renderBuild();
   },
   menuHit(hit, x, y) {
     if (hit.cell < 0) return;
     this.hideTag();
+    if (hit.building && hit.building.owner === this.S.player) { this.openRadial({ type: 'building', b: hit.building, cell: hit.building.cell }); return; }
     const S = this.S, o = hit.kind === 'water' ? -1 : S.owner[hit.cell];
     if (hit.kind === 'water') this.openRadial({ type: 'water', cell: hit.cell });
     else if (o === S.player) this.openRadial({ type: 'own', cell: hit.cell });
@@ -175,6 +191,7 @@ const UI = {
   closeAll() { this.closeRadial(); this.closePop(); this.hideTag(); },
   // Escape: close the round menu, tag and gear menu first; if none was open, close the panels.
   escape() {
+    if (this.placing) { this.setPlacing(null); return; }
     const transient = this.menu || this.pop || this.tagFor;
     this.closeAll();
     if (!transient) { this.setPanel('build', false); this.setPanel('tech', false); }
@@ -197,11 +214,14 @@ const UI = {
     if (this.panels.tech) this.renderTech();
   },
   renderBuild() {
-    const P = this.P, el = U.byId('buildbar'), cost = G.warshipCost(P);
-    const k = [P.coast.size, P.warships, cost, P.gold >= cost].join();
+    const P = this.P, el = U.byId('buildbar'), wcost = G.warshipCost(P);
+    const icon = { city: 'city', factory: 'factory', port: 'anchor', airbase: 'plane', defense: 'shield' };
+    const costs = G.BTYPES.map((t) => G.bCost(P.i, t));
+    const k = [this.placing, P.warships, wcost, Math.floor(P.gold / 500), costs.join()].join();
     if (el.dataset.k === k) return;
     el.dataset.k = k;
-    el.innerHTML = `<button class="ibtn wide ${P.gold < cost ? 'poor' : ''}" data-act="warship" ${!P.coast.size || P.warships >= CONFIG.warships.max ? 'disabled' : ''} data-tip="${U.esc(G.E.ships.war)}">${Icons.svg('ship', 22)}<small>${U.num(cost)}</small></button>
+    el.innerHTML = G.BTYPES.map((t, n) => `<button class="ibtn wide bt ${this.placing === t ? 'on' : ''} ${P.gold < costs[n] ? 'poor' : ''}" data-act="place" data-arg="${t}" data-tip="${U.esc(G.bName(t))}">${Icons.svg(icon[t], 22)}<small>${U.num(costs[n])}</small></button>`).join('') +
+      `<span class="sep"></span><button class="ibtn wide ${P.gold < wcost ? 'poor' : ''}" data-act="warship" ${P.warships >= CONFIG.warships.max ? 'disabled' : ''} data-tip="${U.esc(G.E.ships.war)}">${Icons.svg('ship', 22)}<small>${U.num(wcost)}</small></button>
       <button class="ibtn close" data-act="panel" data-arg="build" data-tip="Close">${Icons.svg('close', 16)}</button>`;
   },
   renderTech() {
@@ -231,7 +251,17 @@ const UI = {
 
   // tiny tag: flag, name, troops, gold, relation dot
   showTag(o, cell) { this.tagFor = o; this.tagCell = cell; this.renderTag(); U.byId('tag').classList.remove('hidden'); this.follow(); },
-  hideTag() { this.tagFor = 0; U.byId('tag').classList.add('hidden'); },
+  hideTag() { this.tagFor = 0; this.tagB = null; U.byId('tag').classList.add('hidden'); },
+  // Building tag: type, owner, level and what it does, as icons and numbers.
+  showBTag(b) { this.tagB = b; this.tagFor = b.owner; this.tagCell = b.cell; this.renderTag(); U.byId('tag').classList.remove('hidden'); this.follow(); },
+  bEffects(b) {
+    const B = CONFIG.buildings, L = b.level, pct = (v) => '+' + Math.round(v * 100) + '%', ic = (n) => Icons.svg(n, 15);
+    if (b.type === 'city') return `${ic(G.E.unitArt)}<b>${pct(B.city.troops * L)}</b>${ic('coin')}<b>${pct(B.city.gold * L)}</b>${ic('arrowup')}<b>${pct(B.city.growth * L)}</b>`;
+    if (b.type === 'factory') return `${ic('arrowup')}<b>${pct(B.factory.growth * L)}</b>${ic('train')}<b>${(B.factory.trainEvery / L).toFixed(1)}s</b>`;
+    if (b.type === 'port') return `${ic('ship')}<b>${b.blockaded ? '✕' : '✓'}</b>${ic('coin')}<b>${G.S.routes.filter((r) => r.kind === 'sea' && (r.a === b.owner || r.b === b.owner)).length}</b>`;
+    if (b.type === 'airbase') return `${ic('plane')}<b>${B.airbase.planes * L}</b>`;
+    return `${ic('shield')}<b>×${(B.defense.mult + B.defense.perLevel * (L - 1)).toFixed(2)}</b>${ic('target')}<b>${B.defense.radius}</b>`;
+  },
   relDot(o) {
     if (o === this.S.player) return '<span class="dot you" data-tip="You"></span>';
     const r = G.rel(this.S.player, o);
@@ -240,6 +270,12 @@ const UI = {
   renderTag() {
     const c = this.S.C[this.tagFor];
     if (!c || !c.alive) { this.hideTag(); return; }
+    if (this.tagB) {
+      const b = this.tagB, icon = { city: 'city', factory: 'factory', port: 'anchor', airbase: 'plane', defense: 'shield' }[b.type];
+      U.byId('tag').innerHTML = `<div class="tag-h"><span class="bicon" style="background:${c.color}">${Icons.svg(icon, 16)}</span><b>${U.esc(G.bName(b.type))}</b><span class="lvl">L${b.level}</span>${b.capital ? Icons.svg('star', 14, 'gold') : ''}</div>
+        <div class="tag-s">${this.bEffects(b)}${this.relDot(c.i)}</div>`;
+      return;
+    }
     U.byId('tag').innerHTML = `<div class="tag-h"><span class="flag" style="color:${c.color}">${Icons.svg('flag', 18)}</span><b>${U.esc(c.name)}</b></div>
       <div class="tag-s">${Icons.svg(G.E.unitArt, 15)}<b>${U.num(c.troops)}</b>${Icons.svg('coin', 15, 'gold')}<b>${U.num(c.gold)}</b>${this.relDot(c.i)}</div>`;
   },
@@ -249,8 +285,13 @@ const UI = {
     const S = this.S, out = [];
     const b = (act, icon, tip, cls, arg) => out.push({ act, icon, tip, cls, arg });
     if (t.type === 'water') { b('r-shiphere', 'ship', 'Warship here', 'gold'); return out; }
+    if (t.type === 'building') {
+      if (t.b.level < CONFIG.buildings.maxLevel) b('r-upgrade', 'arrowup', 'Upgrade ' + U.num(G.upgradeCost(t.b)), this.P.gold >= G.upgradeCost(t.b) ? 'gold' : 'gold dim', t.b.id);
+      b('r-binfo', t.b.type === 'port' ? 'anchor' : t.b.type === 'airbase' ? 'plane' : t.b.type === 'defense' ? 'shield' : t.b.type, 'Info', 'good', t.b.id);
+      return out;
+    }
     if (t.type === 'empty') { b('r-claim', G.E.unitArt, 'Claim', 'good'); return out; }
-    if (t.type === 'own') { b('r-auto', 'bolt', 'Auto attack', this.P.autoAttack ? 'good active' : 'good'); b('r-tech', 'flask', 'Tech', 'gold'); return out; }
+    if (t.type === 'own') { b('r-build', 'hammer', 'Build', 'gold'); b('r-auto', 'bolt', 'Auto attack', this.P.autoAttack ? 'good active' : 'good'); b('r-tech', 'flask', 'Tech', 'gold'); return out; }
     const o = t.o, r = G.rel(S.player, o);
     if (r.war) {
       b('r-attack', 'swords', 'Attack', 'bad');
@@ -330,6 +371,10 @@ const UI = {
     this.on('r-take', (o) => { o = +o; const r = G.takeOver(P(), o); if (!r.ok) this.pingAt(o, r.code === 'troops' ? G.E.unitArt : 'close'); done(); });
     this.on('r-untake', () => { this.S.takeover = 0; done(); });
     this.on('r-close', () => this.closeRadial());
+    this.on('place', (type) => this.setPlacing(this.placing === type ? null : type));
+    this.on('r-build', () => { this.closeRadial(); this.setPanel('build', true); });
+    this.on('r-upgrade', (id) => { const b = this.S.buildings.find((x) => x.id === +id); const r = G.upgrade(this.S.player, b); if (!r.ok && b) this.ping(...MapView.cellScreen(b.cell), r.code === 'gold' ? 'coin' : 'close'); done(); if (b) this.showBTag(b); });
+    this.on('r-binfo', (id) => { const b = this.S.buildings.find((x) => x.id === +id); this.closeRadial(); if (b) this.showBTag(b); });
     this.on('r-claim', (cell) => { const [x, y] = MapView.cellScreen(+cell); this.closeRadial(); this.attack(+cell, x, y); });
     this.on('r-auto', () => { this.P.autoAttack = !this.P.autoAttack; done(); });
     this.on('r-tech', () => { this.closeRadial(); this.setPanel('tech', true); });

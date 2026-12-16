@@ -238,3 +238,10 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .big-btn.load { margin-top: 10px; justify-content: center; }
 #tg-saves.flash { animation: flash .8s ease-out; }
 @keyframes flash { 0% { background: var(--good); color: #fff; } 100% { background: var(--paper2); } }
+
+/* buildings */
+#buildbar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+#buildbar .bt.on { box-shadow: 0 0 0 3px #ffd34d; }
+.tag-h .bicon { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
+.tag-h .lvl { font-weight: 700; font-size: 12px; background: var(--ink); color: var(--paper); border-radius: 8px; padding: 1px 6px; }
+.rb.dim { filter: grayscale(.6) brightness(.85); }

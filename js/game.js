@@ -125,6 +125,7 @@ const G = {
     };
     for (let c = 0; c < g.N; c++) { const o = owner[c]; if (o > 0) this.gain(C[o], c); }
     for (let c = 0; c < g.N; c++) if (owner[c] > 0) this.updBorder(c);
+    this.startingBuildings();
     for (const c of C) {
       if (!c) continue;
       this.computeFx(c);
@@ -145,6 +146,7 @@ const G = {
     for (let c = 0; c < g.N; c++) if (S.owner[c] > 0) this.updBorder(c);
     for (const c of S.C) if (c) { this.computeFx(c); c.coastArr = [...c.coast]; }
     for (const at of S.attacks) { at.cands = []; this.seed(at); if (at.landing >= 0) at.cands.push(at.landing); }
+    S.bAt = new Map(S.buildings.map((b) => [b.cell, b])); S.bver = (S.bver || 0) + 1; if (!(S.linesDirty instanceof Set)) S.linesDirty = new Set();
     this.updateLabels();
   },
   gain(c, cell) { const g = this.g; c.tiles++; c.weight += g.weight[cell]; c.farW += this.farLoss(c, cell); c.sx += cell % g.cols; c.sy += (cell / g.cols) | 0; if (g.coast[cell]) c.coast.add(cell); },
@@ -174,6 +176,7 @@ const G = {
     this.updBorder(cell);
     Grid.each4(this.g, cell, (n) => this.updBorder(n));
     if (typeof MapView !== 'undefined') MapView.touch(cell);
+    if (o > 0 && S.bAt.has(cell)) this.captureBuilding(cell, o);
     if (old > 0) {
       const L = S.C[old];
       if (L.tiles === 0) S.pending.push(['dead', old, o]);
@@ -189,8 +192,8 @@ const G = {
     const gv = CONFIG.governments[c.gov]; if (gv) fx[gv.fx] += gv.v;
     c.fx = fx;
   },
-  maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * (c.weight - c.farW)) * (1 + c.fx.maxTroops); },
-  goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold); },
+  maxTroops(c) { return (CONFIG.troops.base + CONFIG.troops.perWeight * (c.weight - c.farW)) * (1 + c.fx.maxTroops) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.troops * this.bfx(c).city)); },
+  goldRate(c) { return CONFIG.gold.perWeight * Math.pow(Math.max(1, c.weight), CONFIG.gold.exponent) * (1 + c.fx.gold) * (1 + Math.min(CONFIG.buildings.cap, CONFIG.buildings.city.gold * this.bfx(c).city)); },
   atk(c) { return (1 + c.fx.strength) * (c.ai ? this.S.D.strength : this.S.D.playerStrength); },
   def(c) {
     const A = CONFIG.attack;
@@ -202,7 +205,8 @@ const G = {
     const T = CONFIG.troops, max = this.maxTroops(c), total = c.troops + c.away;
     if (total < max) {
       const late = !c.ai && this.S.aliveAI <= T.lateGame.alive ? T.lateGame.growth : 1;
-      const rate = T.growth * (1 + c.fx.growth) * (c.ai ? this.S.D.growth : late * this.S.D.playerGrowth);
+      const f = this.bfx(c), B = CONFIG.buildings;
+      const rate = T.growth * (1 + c.fx.growth) * (1 + Math.min(B.cap, B.city.growth * f.city + B.factory.growth * f.factory)) * (c.ai ? this.S.D.growth : late * this.S.D.playerGrowth);
       c.troops += Math.min(max - total, rate * max * dt * Math.max(0.04, 1 - total / max));
     } else if (c.troops > max) c.troops -= (c.troops - max) * T.overflowDecay * dt;
     c.goldRate = this.goldRate(c);
@@ -264,11 +268,9 @@ const G = {
     // Otherwise trade boats over the sea.
     const own = S.owner, rail = Grid.straighten(this.g, Grid.landPath(this.g, [B.capital], (c) => own[c] === a, 70000), true);
     let path = null;
-    if (!rail && A.coast.size && B.coast.size) {
-      const src = [];
-      const arr = [...B.coast]; const step = Math.max(1, Math.floor(arr.length / 300));
-      for (let k = 0; k < arr.length; k += step) for (const w of Grid.waterAround(this.g, arr[k])) src.push(w);
-      path = Grid.waterPath(this.g, src, (c) => this.waterTouches(c, a), 60000);
+    if (!rail) { // sea trade runs port to port
+      const pa = this.portWater(a), pb = this.portWater(b);
+      if (pa.size && pb.size) path = Grid.waterPath(this.g, [...pb], (c) => pa.has(c), 60000);
     }
     if (path) path = Grid.straighten(this.g, path, false);
     const len = rail ? rail.length : path ? path.length : Math.max(10, this.cellDist(A.capital, B.capital));
@@ -379,6 +381,7 @@ const G = {
     const B = this.S.C[to];
     const dens = B.troops / Math.max(1, B.weight);
     let cost = Math.max(K.minTileCost, dens * w) * this.def(B) / this.atk(A);
+    cost *= this.defenseMult(B, cell);
     // A capital is defended by a real share of the whole army: you need a bigger force there, not just a lucky spearhead.
     if (cell === B.capital) cost = Math.max(cost * K.capitalMult, B.troops * K.capitalArmy * this.def(B) / this.atk(A)) * (B.ai ? 1 : this.S.D.playerCapital);
     return cost;
@@ -452,7 +455,9 @@ const G = {
     const o = own[cell];
     let land = g.coast[cell] ? cell : this.nearestCell(cell, (c) => g.coast[c] && own[c] === o, 25);
     if (land < 0) return { ok: false, why: 'Tap closer to their coast to land by sea.', code: 'sea' };
-    const path = Grid.waterPath(g, Grid.waterAround(g, land), (c) => this.waterTouches(c, i), 60000);
+    const pw = this.portWater(i);
+    if (!pw.size) return { ok: false, why: 'You need a port.', code: 'port' };
+    const path = Grid.waterPath(g, Grid.waterAround(g, land), (c) => pw.has(c), 60000);
     if (!path) return { ok: false, why: 'No sea route there.', code: 'sea' };
     A.troops -= troops; A.boats++;
     S.ships.push({ kind: 'boat', owner: i, troops, path, rev: false, pos: 0, hp: CONFIG.boats.hp, speed: CONFIG.boats.speed, target: land });
@@ -462,14 +467,12 @@ const G = {
   warshipCost(c) { const W = CONFIG.warships; return Math.round(W.cost * (1 + W.costGrowth * c.warships)); },
   buildWarship(i) {
     const S = this.S, c = S.C[i], W = CONFIG.warships, g = this.g;
-    if (!c.coast.size) return { ok: false, why: 'You need a coastline to build warships.' };
+    const ports = this.owned(i, 'port');
+    if (!ports.length) return { ok: false, why: 'You need a port.', code: 'port' };
     if (c.warships >= W.max) return { ok: false, why: 'Your navy is at its limit.' };
     const cost = this.warshipCost(c);
     if (c.gold < cost) return { ok: false, why: `Need ${U.num(cost)} gold.` };
-    const arr = c.coastArr.length ? c.coastArr : [...c.coast];
-    let best = arr[0], bd = Infinity;
-    for (let k = 0; k < 40; k++) { const x = arr[(Math.random() * arr.length) | 0]; const d = this.cellDist(x, c.capital); if (d < bd) { bd = d; best = x; } }
-    const water = Grid.waterAround(g, best);
+    const water = Grid.waterAround(g, ports[(Math.random() * ports.length) | 0].cell);
     if (!water.length) return { ok: false, why: 'No open water near your ports.' };
     c.gold -= cost; c.warships++;
     const w = water[0];
@@ -491,7 +494,7 @@ const G = {
       if (!S.C[s.owner].alive) { s.dead = true; continue; }
       if (s.kind === 'war') { this.warshipMove(s); continue; }
       s.pos += s.speed;
-      if (s.pos >= s.path.length - 1) { s.dead = true; s.kind === 'boat' ? this.boatArrive(s) : this.paid(s.route); }
+      if (s.pos >= s.path.length - 1) { s.dead = true; s.kind === 'boat' ? this.boatArrive(s) : s.line ? this.payLine(s) : this.paid(s.route); }
     }
     // combat
     const wars = S.ships.filter((s) => s.kind === 'war' && !s.dead);
@@ -616,6 +619,7 @@ const G = {
     this.attackTick();
     this.shipTick();
     this.tradeTick(dt);
+    this.lineTick(dt);
     this.resolvePending();
     for (const c of S.C) if (c && c.alive && c.ai && S.time >= c.next.think) { c.next.think = S.time + CONFIG.ai.thinkSeconds * (0.8 + Math.random() * 0.4); AI.think(c); }
     const P = S.C[S.player];

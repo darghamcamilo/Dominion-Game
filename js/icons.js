@@ -61,6 +61,10 @@ const Icons = {
     download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',
     upload: '<path d="M12 15.5v-11M7.5 9L12 4.5 16.5 9M5 19.5h14"/>',
     folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+    city: '<path d="M3.5 20.5h17M5 20.5V11h5v9.5M10 20.5V5.5h6v15M16 20.5v-7h3.5v7"/><path d="M12 9h2M12 12.5h2M12 16h2M7 14h1"/>',
+    factory: '<path d="M3 20.5V11l5 3v-3l5 3v-3l5 3V4.5h3v16z"/><path d="M7 17.5h2M12 17.5h2"/>',
+    arrowup: '<path d="M12 19.5v-14M6.5 11L12 5.5l5.5 5.5"/>',
+    train: '<rect x="5" y="4" width="14" height="13" rx="3"/><path d="M5 11h14M8.5 20.5l1.5-3.5M15.5 20.5L14 17"/><circle cx="9" cy="14" r=".8"/><circle cx="15" cy="14" r=".8"/>',
     pin: '<path d="M12 21s-6.5-6.3-6.5-11a6.5 6.5 0 0 1 13 0c0 4.7-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
   },
   svg(name, size = 18, cls = '') {

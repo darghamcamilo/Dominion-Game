@@ -75,6 +75,18 @@ const CONFIG = {
   // Conquest bonus = eliminationBonus + their gold + bonusSeconds of your income.
   conquest: { eliminationBonus: 3000, bonusSeconds: 20, mergeTiles: 12, mergeShare: 0.03 },
 
+  // Buildings. Effects are per level and stack; each city/factory bonus is capped at +150%.
+  buildings: {
+    costGrowth: 0.15,                // each one you own of a type makes the next 15% dearer
+    upgradeMult: 0.8, maxLevel: 5, minSpacing: 4, hp: 100, cap: 1.5,
+    startCityTiles: 1500, startCitiesMax: 3, // every country starts with a capital city, a port, and a city per 1500 tiles (max 3)
+    city: { cost: 3000, troops: 0.06, gold: 0.08, growth: 0.05 },
+    factory: { cost: 4000, growth: 0.08, trainEvery: 5, payout: 1.2 },
+    port: { cost: 2500 },
+    airbase: { cost: 5000, planes: 3 },
+    defense: { cost: 1500, radius: 8, mult: 1.8, perLevel: 0.25 },
+  },
+
   // Tech: same 8 effects in every era, only the names change (data/eras.js).
   // Price = cost + `income` seconds of your current gold income, so upgrades stay worth saving for as you grow.
   tech: [
