@@ -108,5 +108,31 @@ for (const era of ev('ERA_ORDER')) {
   console.log(`${era.padEnd(9)} ${P.name}: ${s.alive ? 'alive' : 'DEAD'}, ${s.tiles} tiles after ${s.t}s, top bar troops ${s.troops} world ${s.world}, ${errors.length - before} errors`);
   click('pop', 'menu'); frames(2); click('quit'); frames(3); click('newGame'); frames(3);
 }
-if (errors.length) { console.log('\nERRORS:\n' + [...new Set(errors)].join('\n')); process.exit(1); }
-console.log('UI smoke test passed.');
+// Saves: a normal save loads back, and a crafted import can't run code, pollute built-ins or inject markup.
+(async () => {
+  click('start'); frames(50, 100);
+  const tiles = ev('G.S.C[G.S.player].tiles'), n = ev('G.S.C.length');
+  const m = await ev('Save.save(null)');
+  await ev(`Save.load(${JSON.stringify(m.id)})`); frames(3);
+  if (ev('G.S.C[G.S.player].tiles') !== tiles || ev('G.S.C.length') !== n) errors.push('save: round trip changed the game');
+  const f = { format: 'dominion-save', ...(await ev(`Save.get(${JSON.stringify(m.id)})`)) };
+  const bad = '"><img src=x onerror="window.__pwn=1">';
+  f.meta = { ...f.meta, color: 'red' + bad, world: bad, eraName: bad, id: bad };
+  f.state.C[1] = { ...f.state.C[1], name: bad, color: bad };
+  f.state.ships = f.state.ships.concat([{ kind: 'boat', route: { __route: '__proto__' }, polluted: 1 }]);
+  f.state.trap = { __ta: 'Function', a: ['window.__pwn = 2'] };
+  f.state.obj = JSON.parse('{"__proto__": {"polluted": 1}}');
+  const im = await ev(`Save.importText(${JSON.stringify(JSON.stringify(f))})`);
+  await ev(`Save.load(${JSON.stringify(im.id)})`); frames(3);
+  ev('UI.renderSaves()');
+  const html = w.document.body.innerHTML;
+  if (ev('typeof window.__pwn') !== 'undefined') errors.push('save: imported file ran code');
+  if (ev('[].polluted !== undefined || ({}).polluted !== undefined')) errors.push('save: imported file polluted built-ins');
+  const inj = [...w.document.querySelectorAll('[onerror], .saves img')];
+  if (inj.length) errors.push('save: imported metadata injected markup: ' + inj.map((e) => e.outerHTML.slice(0, 120)).join(' | '));
+  if (ev('G.S.C[1].name') === bad || ev('G.S.C[1].color') === bad) errors.push('save: imported country name or colour kept');
+  if (!(ev('G.S.trap') instanceof w.Int32Array) && ev('G.S.trap && G.S.trap.constructor.name') !== 'Int32Array') errors.push('save: __ta not limited to typed arrays');
+  frames(20, 100);
+  if (errors.length) { console.log('\nERRORS:\n' + [...new Set(errors)].join('\n')); process.exit(1); }
+  console.log('UI smoke test passed, saves included.');
+})().catch((e) => { console.log('ERROR: ' + e.stack); process.exit(1); });
