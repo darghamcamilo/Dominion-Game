@@ -37,7 +37,7 @@ const Main = {
         while (acc >= per && n < CONFIG.time.maxDaysPerFrame) { G.tick(); acc -= per; n++; MapView.dirty = true; }
         if (n >= CONFIG.time.maxDaysPerFrame) acc = 0;
       }
-      if (MapView.dirty) MapView.draw();
+      MapView.frame(now);
       uiT += dt; panelT += dt;
       if (G.S && !this.picking && uiT > 250) { uiT = 0; UI.renderTop(); UI.renderLog(); if (UI.afterTick) UI.afterTick(); }
       if (G.S && !this.picking && panelT > 700) { panelT = 0; UI.renderPanel(false); }
