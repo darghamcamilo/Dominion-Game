@@ -14,8 +14,8 @@ h1, h2, h3, h4 { font-family: var(--head); margin: 0; font-weight: 600; letter-s
 
 /* ---------------------------------------------------------------- map layer */
 #mapwrap { position: fixed; inset: 0; }
-#map, #mapgl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-#mapgl { pointer-events: none; }
+#map, #mapgl, #mapbase { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#mapgl, #mapbase { pointer-events: none; }
 #tooltip { position: absolute; pointer-events: none; background: var(--paper); border: 1px solid var(--line2); border-radius: 12px; padding: 8px 12px;
   box-shadow: var(--shadow); opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s; max-width: 280px; z-index: 5; }
 #tooltip.on { opacity: 1; transform: none; }
@@ -46,7 +46,7 @@ h1, h2, h3, h4 { font-family: var(--head); margin: 0; font-weight: 600; letter-s
 .stats { display: flex; gap: 6px; flex: 1; overflow: hidden; }
 .stat { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 9px; border-radius: 12px; background: var(--paper2); border: 1px solid var(--line); min-width: 0; }
 .stat .ico { color: var(--accent); }
-.stat small { display: block; font-size: 11px; color: var(--ink2); line-height: 1.1; }
+.stat small { display: block; font-size: 11px; color: var(--ink2); line-height: 1.1; white-space: nowrap; }
 .stat b { font-size: 15px; white-space: nowrap; }
 .clock { display: flex; align-items: center; gap: 10px; }
 .date { display: flex; align-items: center; gap: 6px; font-size: 15px; white-space: nowrap; min-width: 116px; }
@@ -197,8 +197,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .pick em { font-style: normal; font-size: 11px; padding: 2px 8px; border-radius: 20px; font-weight: 600; }
 .d1 { background: #e3f3e7; color: #2f7a46; } .d2 { background: #e1ecf8; color: #2c5a8c; } .d3 { background: #fbecd5; color: #8a5a12; } .d4 { background: #f9e1de; color: #a23a31; }
 
-@media (max-width: 1250px) { #logpanel { display: none; } .stat:nth-child(5) { display: none; } }
-@media (max-width: 1050px) { .stat:nth-child(4) { display: none; } #panel { width: 320px; } }
+@media (max-width: 1420px) { .stat:nth-child(5) { display: none; } .stat { padding: 5px 10px 5px 8px; } }
+@media (max-width: 1250px) { #logpanel { display: none; } .stat:nth-child(4) { display: none; } }
+@media (max-width: 1050px) { .stat:nth-child(3) { display: none; } #panel { width: 320px; } }
 
 /* ---------------------------------------------------------------- phase 2: rows, deals, inbox */
 .row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); flex-wrap: wrap; }

@@ -93,11 +93,16 @@ const UI = {
     if (!force && (this.interacting || panel.contains(document.activeElement) && document.activeElement.matches('input,select'))) return;
     const t = this.tabs.find((x) => x.id === this.active) || this.tabs[0];
     const scroll = U.byId('panel-body') ? U.byId('panel-body').scrollTop : 0;
-    const html = `<div class="panel-head">${Icons.svg(t.icon, 20)}<h2>${t.title ? t.title() : t.label}</h2></div><div id="panel-body" class="panel-body${force ? ' fresh' : ''}">${t.render()}</div>`;
-    // the periodic refresh only touches the DOM when something changed (keeps hover states and avoids flicker)
-    if (!force && panel._html === html.replace(' fresh', '')) return;
-    panel.innerHTML = html; panel._html = html.replace(' fresh', '');
-    if (!force) U.byId('panel-body').scrollTop = scroll;
+    // Same tab and same selection: keep the scroll position (pressing a button in the panel used to jump to the top).
+    // Only a different tab or a different country starts at the top, with the fade-in.
+    const key = t.id + '|' + (this.selected || ''), same = panel._key === key;
+    const body = t.render();
+    const html = `<div class="panel-head">${Icons.svg(t.icon, 20)}<h2>${t.title ? t.title() : t.label}</h2></div><div id="panel-body" class="panel-body${same ? '' : ' fresh'}">${body}</div>`;
+    const plain = html.replace(' fresh', '');
+    // only touch the DOM when something changed (keeps hover states and avoids flicker)
+    if (same && panel._html === plain) return;
+    panel.innerHTML = html; panel._html = plain; panel._key = key;
+    if (same) U.byId('panel-body').scrollTop = scroll;
   },
   renderMapCtl() {
     const modes = [['political', 'map', 'Political'], ['diplomacy', 'handshake', 'Diplomacy'], ['trade', 'scale', 'Trade'], ['naval', 'anchor', 'Naval'], ['war', 'swords', 'War']];

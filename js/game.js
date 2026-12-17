@@ -13,7 +13,15 @@ const G = {
   hook(name, ...args) { for (const m of this.mods) if (m[name]) m[name](...args); },
   c(id) { return this.S.countries[id]; },
   get P() { return this.S.countries[this.S.player]; },
-  alive() { return Object.values(this.S.countries).filter((c) => c.alive); },
+  // Living countries, cached: it is asked for many times per game day. The cache resets when a country is born or
+  // dies (aliveVer) or a different game is loaded. Callers that sort get their own copy (see build.js, conduct.js).
+  aliveVer: 0,
+  alive() {
+    const S = this.S;
+    if (this._alv && this._alvC === S.countries && this._alvV === this.aliveVer) return this._alv;
+    this._alvC = S.countries; this._alvV = this.aliveVer;
+    return (this._alv = Object.values(S.countries).filter((c) => c.alive));
+  },
   gov(c) { return CONFIG.governments[c.gov]; },
   govName(g) { return (this.E.govs && this.E.govs[g]) || g; },
   shipName(t) { return this.E.ships[t]; },
@@ -84,6 +92,7 @@ const G = {
   makeCountry(id) {
     const E = this.E, cur = (E.modernData ? COUNTRY_DATA[id] : (E.curated || {})[id]) || {};
     const mr = this.R[id];
+    this.aliveVer++;
     this.S.countries[id] = {
       id, name: cur.name || (mr ? mr.name : id), cur, alive: true,
       gov: cur.gov || null, ai: cur.ai || null, terrain: cur.terrain || null,
@@ -416,7 +425,7 @@ const G = {
   kill(id, by) {
     const c = this.c(id);
     if (!c || !c.alive) return;
-    c.alive = false;
+    c.alive = false; this.aliveVer++;
     c.troops = 0; c.training = [];
     this.S.fleets = this.S.fleets.filter((f) => f.owner !== id);
     for (const k of Object.keys(this.S.pacts)) if (k.split('|').includes(id)) delete this.S.pacts[k];
