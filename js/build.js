@@ -95,7 +95,7 @@
       const S = this.S;
       if (this._deals && this._deals.day > S.day - 15 && this._deals.me === me && this._deals.n === S.trades.length) return this._deals.list;
       const cands = new Set(this.neighbors(me));
-      for (const c of this.alive().sort((a, b) => b.gdp - a.gdp).slice(0, 30)) cands.add(c.id);
+      for (const c of this.alive().slice().sort((a, b) => b.gdp - a.gdp).slice(0, 30)) cands.add(c.id);
       const out = [];
       for (const id of cands) {
         if (id === me) continue;

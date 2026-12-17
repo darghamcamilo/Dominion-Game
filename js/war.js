@@ -597,8 +597,8 @@
       for (const w of this.S.wars) for (const f of w.fronts) {
         if (!this.c(f.x).alive || !this.c(f.y).alive) continue;
         const home = (id) => { const r = this.R[this.c(id).home] || this.R[(this.owned[id] || [])[0]]; return r ? r.label : [0, 0]; };
-        out.push(f.type === 'overseas' ? { a: home(f.x), b: home(f.y), progress: f.L, mine: f.x === P || f.y === P, overseas: true }
-          : { a: pt(f.x, f.y, f.type), b: pt(f.y, f.x, f.type), progress: f.L, mine: f.x === P || f.y === P, overseas: false });
+        out.push(f.type === 'overseas' ? { a: home(f.x), b: home(f.y), progress: f.L, mine: f.x === P || f.y === P, overseas: true, f, x: f.x, y: f.y }
+          : { a: pt(f.x, f.y, f.type), b: pt(f.y, f.x, f.type), progress: f.L, mine: f.x === P || f.y === P, overseas: false, f, x: f.x, y: f.y });
       }
       return out;
     },

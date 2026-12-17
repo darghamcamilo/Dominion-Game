@@ -27,6 +27,7 @@ const MapView = {
     this.glTheme = { bg: rgb(v('--map-bg')), deep: rgb(v('--map-deep')), mid: rgb(v('--map-mid')), shallow: rgb(v('--map-shallow')), ink: rgb(v('--map-ink')),
       overlay: parseFloat(v('--map-overlay')) || 0.5, sepia: parseFloat(v('--map-sepia')) || 0, desat: 0.6 };
   },
+  glScale() { const r = window.devicePixelRatio || 1; return U.clamp(r * (CONFIG.map.glScale || 0.6), 0.6, 1.1); },
   get gl() { return typeof MapGL !== 'undefined' && MapGL.ok && !!MapGL.landBuf; },
 
   init(canvas) {
@@ -39,7 +40,8 @@ const MapView = {
   },
   resize() {
     const r = this.canvas.getBoundingClientRect();
-    this.dpr = window.devicePixelRatio || 1;
+    // Retina screens: 1.5x is sharp enough for the map and draws ~45% fewer pixels than 2x every frame.
+    this.dpr = Math.min(CONFIG.map.maxDpr || 1.5, window.devicePixelRatio || 1);
     this.w = r.width; this.h = r.height;
     this.canvas.width = Math.round(r.width * this.dpr);
     this.canvas.height = Math.round(r.height * this.dpr);
@@ -344,17 +346,21 @@ const MapView = {
   // smoke and fleets are drawn on top every frame.
   layer(name) {
     let c = this[name];
-    if (!c) { c = this[name] = document.createElement('canvas'); }
+    if (!c) {
+      c = this[name] = document.createElement('canvas');
+      // the static map is its own on-screen canvas under the live one, so the browser stacks them for free
+      // instead of the game copying a full-screen image every frame
+      if (name === '_base') { c.id = 'mapbase'; this.canvas.parentNode.insertBefore(c, this.canvas); }
+    }
     if (c.width !== this.canvas.width || c.height !== this.canvas.height) { c.width = this.canvas.width; c.height = this.canvas.height; }
     return c;
   },
+  // Static layer (terrain tint, borders, cities, rails, names): redrawn only when something changed.
   draw() {
     if (!G.S || !this.sphere) return;
-    const main = this.ctx, base = this.layer('_base'), top = this.layer('_top');
+    const main = this.ctx, base = this.layer('_base');
     this.ctx = base.getContext('2d');
     this.drawBase();
-    this.ctx = top.getContext('2d');
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, top.width, top.height);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.drawChokepoints(this.ctx);
     if (typeof World !== 'undefined') World.drawCityLabels(this.ctx, this); // first, so country names can avoid them
@@ -362,21 +368,26 @@ const MapView = {
     this.ctx = main;
     this.dirty = false;
   },
+  // Every frame: only the moving things (ships, trains, smoke, fleets) on the live canvas.
   frame(now) {
     if (!G.S || !this.sphere) return;
-    this.animate(now || performance.now());
+    now = now || performance.now();
+    this.animate(now);
     if (this.dirty || !this._base) this.draw();
     const ctx = this.ctx, d = this.dpr;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (this.gl) { MapGL.render(this.view, this.w, this.h, d, this.glTheme, performance.now() / 1000); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); }
-    ctx.drawImage(this._base, 0, 0);
+    if (this.gl) {
+      // the ground and the sea are soft, so WebGL renders them at reduced resolution; water only needs ~30 fps,
+      // but any camera movement redraws at once so the ground never lags behind the countries
+      const key = this.view.scale + ',' + this.view.ox + ',' + this.view.oy, moving = this.goal || this.fling || this._lastV !== key;
+      this._lastV = key;
+      if (moving || !this._glT || now - this._glT > 32) { this._glT = now; MapGL.render(this.view, this.w, this.h, this.glScale(), this.glTheme, performance.now() / 1000, !!moving); }
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(d, 0, 0, d, 0, 0);
-    if (typeof World !== 'undefined') World.drawDynamic(ctx, this, now || performance.now());
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this._top, 0, 0);
-    ctx.setTransform(d, 0, 0, d, 0, 0);
-    if (typeof World !== 'undefined') { this.fleetHits = World.drawFleets(ctx, this); World.drawCourse(ctx, this, this.selectedFleet); }
-    else this.drawFleets(ctx);
+    if (typeof World !== 'undefined') {
+      World.drawDynamic(ctx, this, now);
+      this.fleetHits = World.drawFleets(ctx, this); World.drawCourse(ctx, this, this.selectedFleet);
+    } else this.drawFleets(ctx);
   },
   drawBase() {
     const ctx = this.ctx, T = this.T, v = this.view, d = this.dpr, s = v.scale;

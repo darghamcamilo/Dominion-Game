@@ -142,8 +142,11 @@ const World = {
     const seg = cum[hi] - cum[lo], t = seg > 0 ? (d - cum[lo]) / seg : 0;
     const [x0, y0] = pts[lo], [x1, y1] = pts[hi];
     // heading from a little ahead and behind, so turns look smooth
-    const ahead = this.rawAt(tr, Math.min(tr.len, d + 0.004)), behind = this.rawAt(tr, Math.max(0, d - 0.004));
-    return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, Math.atan2(ahead[1] - behind[1], ahead[0] - behind[0])];
+    const ahead = this.rawAt(tr, Math.min(tr.len, d + 0.012)), behind = this.rawAt(tr, Math.max(0, d - 0.012));
+    // position averaged with points just ahead and behind, so ships round the corners of their route instead of
+    // turning on the spot
+    const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+    return [(x * 2 + ahead[0] + behind[0]) / 4, (y * 2 + ahead[1] + behind[1]) / 4, Math.atan2(ahead[1] - behind[1], ahead[0] - behind[0])];
   },
   rawAt(tr, d) {
     const { pts, cum } = tr; let lo = 0, hi = cum.length - 1;
@@ -511,7 +514,7 @@ const World = {
 
   // ------------------------------------------------------------------ drawing: moving parts (every frame)
   tick(now) {
-    const dt = this.lastNow ? Math.min(0.1, (now - this.lastNow) / 1000) : 0; this.lastNow = now;
+    const dt = this.lastNow ? Math.min(0.1, (now - this.lastNow) / 1000) : 0; this.lastNow = now; this.frameDt = dt;
     this.clock += dt;
     const running = G.S && !G.S.paused && !G.S.gameOver;
     this.travel += running ? dt * (0.55 + 0.45 * Math.min(4, G.S.speed || 1)) : 0;
@@ -524,13 +527,22 @@ const World = {
     this.emitters = [];
     this.drawTraffic(ctx, mv, s);
     this.drawTrains(ctx, mv, s);
+    if (typeof Air !== 'undefined') Air.draw(ctx, mv, s, dt); // planes and drones, only once zoomed in
     for (const [x, y, r, seed] of this.visChimneys || []) this.emitters.push({ x, y, rate: 3.2, size: r * 0.5, dark: this.tier !== 'modern', seed });
     for (const [x, y, r, seed] of this.visMills || []) this.drawMill(ctx, x, y, r, seed);
     this.updateSmoke(ctx, mv, dt, s);
   },
-  shipLen(s, big) { return U.clamp(12 * Math.pow(s, 0.58), 11, 72) * (big || 1) * this.iconK; },
+  // ship length in screen px: small at every zoom (they were up to 72 px), growing gently as you zoom in
+  shipLen(s, big) { return U.clamp(7 * Math.pow(s, 0.55), 6.5, 34) * (big || 1) * this.iconK; },
   drawWake(ctx, x, y, a, len, wid, speed) {
     if (speed <= 0.01) return;
+    if (len < 12) { // small ships: a faint V of two lines, no gradient (cheaper and cleaner at this size)
+      const c = Math.cos(a), sn = Math.sin(a), tail = len * 1.8, k = Math.min(1, speed);
+      ctx.strokeStyle = `rgba(255,255,255,${0.45 * k})`; ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (const sg of [-1, 1]) { const bx = x - c * len * 0.4, by = y - sn * len * 0.4; ctx.moveTo(bx, by); ctx.lineTo(bx - c * tail - sn * sg * wid * 1.6, by - sn * tail + c * sg * wid * 1.6); }
+      ctx.stroke(); return;
+    }
     ctx.save(); ctx.translate(x, y); ctx.rotate(a);
     const tail = len * (1.6 + speed * 0.8), k = Math.min(1, speed);
     const g = ctx.createLinearGradient(-len * 0.45, 0, -len * 0.45 - tail, 0);
@@ -700,10 +712,11 @@ const World = {
       if (!v) { v = { x: tgt.x, y: tgt.y, h: tgt.h != null ? tgt.h : U.hash(f.id) * 6.283, speed: 0 }; this.fleetView.set(f.id, v); }
       seen.add(f.id);
       // glide toward the target; face the way it moves
-      const dx = tgt.x - v.x, dy = tgt.y - v.y, dist = Math.hypot(dx, dy), k = Math.min(1, 0.08);
+      // time based, so fleets glide at the same pace at 30 or 120 fps
+      const fdt = this.frameDt || 0.016, dx = tgt.x - v.x, dy = tgt.y - v.y, dist = Math.hypot(dx, dy), k = 1 - Math.exp(-fdt / 0.2);
       v.x += dx * k; v.y += dy * k;
       const want = tgt.h != null ? tgt.h : dist > 0.002 ? Math.atan2(dy, dx) : v.h;
-      let dh = ((want - v.h + Math.PI * 3) % (Math.PI * 2)) - Math.PI; v.h += dh * 0.06;
+      let dh = ((want - v.h + Math.PI * 3) % (Math.PI * 2)) - Math.PI; v.h += dh * (1 - Math.exp(-fdt / 0.3));
       v.speed = tgt.moving ? 1 : Math.min(1, dist * 60);
       const [x, y] = mv.toScreen(v.x, v.y);
       if (x < -80 || y < -80 || x > mv.w + 80 || y > mv.h + 80) continue;

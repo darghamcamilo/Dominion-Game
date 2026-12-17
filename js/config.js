@@ -275,7 +275,7 @@ window.CONFIG = {
     startIntegration: 0.15,
   },
 
-  map: { minZoom: 1, maxZoom: 18, labelMinPx: 9 },
+  map: { minZoom: 1, maxZoom: 18, labelMinPx: 9, maxDpr: 1.5, glScale: 0.6 }, // maxDpr caps canvas pixel density; glScale = WebGL ground resolution per device pixel
 
   // ------------------------------------------------------------------ AI personalities (js/ai.js)
   ai: {

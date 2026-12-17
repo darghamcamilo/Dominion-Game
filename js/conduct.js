@@ -246,7 +246,7 @@
   function revive(core, liberator) {
     const c = G.c(core);
     if (!c || c.alive) return;
-    c.alive = true; c.troops = 0; c.training = []; c.stability = 45; c.weariness = 0; c.overlord = null;
+    c.alive = true; G.aliveVer++; c.troops = 0; c.training = []; c.stability = 45; c.weariness = 0; c.overlord = null;
     c.treasury = Math.max(0, c.treasury || 0); c.mods = []; c.infamy = 0;
     G.log(`${c.name} is free again, thanks to ${G.c(liberator).name}.`, liberator === P() ? 'diplo' : 'world', [core, liberator]);
   }
@@ -458,7 +458,7 @@
     rep(id, -15);
     out.push(modern ? 'Its leaders are put on trial for war crimes. Stability −18 for a year, reputation −15.' : 'The victors punish its rulers for the cruelty of the war. Stability −18 for a year, reputation −15.');
     let sanc = 0;
-    for (const o of G.alive().sort(() => U.rng() - 0.5)) {
+    for (const o of G.alive().slice().sort(() => U.rng() - 0.5)) {
       if (sanc >= 8) break;
       if (o.id === id || o.id === S.player || G.isFriend(o.id, id) || G.rel(o.id, id) >= 10 || G.embargoed(o.id, id)) continue;
       if (o.id !== judge && U.rng() < 0.4) continue;

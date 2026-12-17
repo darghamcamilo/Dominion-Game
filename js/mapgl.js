@@ -78,14 +78,17 @@ const MapGL = {
   },
 
   // ---------------------------------------------------------------- frame
-  render(view, w, h, dpr, theme, time) {
+  render(view, w, h, dpr, theme, time, moving) {
     if (!this.ok || !this.landBuf || !G.S) return;
     const gl = this.gl, cv = this.canvas, W = Math.round(w * dpr), H = Math.round(h * dpr);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     gl.viewport(0, 0, W, H);
     const g = this.g;
     const vkey = [view.scale, view.ox, view.oy, W, H, dpr, this.landBuf.n].join();
-    if (vkey !== this.layerKey) { this.layerKey = vkey; this.renderTerrain(view, w, h, dpr, W, H); }
+    // Terrain is the expensive part. While the camera moves, the last terrain image is stretched to the new view
+    // (edges fall back to plain ground colour); the full detail is redrawn once the camera rests.
+    const sameSize = this.layerV && this.layerV.W === W && this.layerV.H === H;
+    if (vkey !== this.layerKey && (!moving || !sameSize)) { this.layerKey = vkey; this.renderTerrain(view, w, h, dpr, W, H); this.layerV = { scale: view.scale, ox: view.ox, oy: view.oy, W, H, dpr }; }
     gl.clearColor(theme.bg[0], theme.bg[1], theme.bg[2], 1); gl.clearStencil(0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE);
@@ -119,7 +122,8 @@ const MapGL = {
     // 4) land: the cached terrain layer, shaded
     const pl = this.progLand; uni(pl);
     gl.uniform1f(pl.u.uSepia, theme.sepia); gl.uniform1f(pl.u.uDesat, theme.desat == null ? 0.6 : theme.desat);
-    this.bindTex(pl, 'uLayer', this.layer, 0);
+    const L = this.layerV; gl.uniform3f(pl.u.uLView, L.scale, L.ox, L.oy); gl.uniform3f(pl.u.uLSize, L.W, L.H, L.dpr);
+    this.bindTex(pl, 'uLayer', this.layer, 0); this.bindTex(pl, 'uTerr', this.tTerr, 1);
     gl.stencilFunc(gl.NOTEQUAL, 0, 0x7f); quad(pl);
     gl.disable(gl.STENCIL_TEST);
   },
@@ -129,7 +133,7 @@ const MapGL = {
     if (!this.layer || this.layerW !== W || this.layerH !== H) {
       if (this.layer) gl.deleteTexture(this.layer);
       if (!this.fbo) this.fbo = gl.createFramebuffer();
-      this.layer = this.texture(W, H, null, false); this.layerW = W; this.layerH = H;
+      this.layer = this.texture(W, H, null, true); this.layerW = W; this.layerH = H;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.layer, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -168,6 +172,12 @@ float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f
 float fbm(vec2 p) { float s = 0., a = .5; for (int k = 0; k < 4; k++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= .5; } return s; }
 vec3 sepia(vec3 c, float k) { float l = dot(c, vec3(.299, .587, .114)); return mix(c, vec3(l * 1.07, l * .98, l * .82) + vec3(.02, .01, -.01), k); }
 // noise that keeps a similar on-screen size at every zoom: blend two power-of-two scales
+float fbm2(vec2 p) { return .62 * vnoise(p) + .38 * vnoise(p * 2.03 + 17.1); }
+// light version for the animated water (runs every frame): two octaves, two scales
+float zoomNoiseLite(vec2 p, float pxT, float px, vec2 drift) {
+  float lv = log2(pxT * px), fl = floor(lv), fr = lv - fl;
+  return mix(fbm2(p / exp2(fl) + drift), fbm2(p / exp2(fl + 1.) + drift * .5 + 31.7), fr);
+}
 float zoomNoise(vec2 p, float pxT, float px, vec2 drift) {
   float lv = log2(pxT * px), fl = floor(lv), fr = lv - fl;
   float s1 = exp2(fl), s2 = exp2(fl + 1.);
@@ -182,13 +192,13 @@ void main() {
   float d = texture(uDist, uv).r * 255. / 6.;              // tiles from land
   vec2 outside = max(-p, p - uCells); d += max(0., max(outside.x, outside.y)) * 2.; // past the grid edge: open sea, not a stretched edge row
   float shelf = exp(-d / 2.2), deep = smoothstep(2., 34., d);
-  float basin = fbm(p / 60.) - .5;
+  float basin = fbm2(p / 60.) - .5;
   vec3 col = mix(uMid, uDeep, clamp(deep + basin * .35, 0., 1.));
   col = mix(col, uShallow, shelf);
   // moving water: slow swell plus finer ripples, a few % of brightness only
   float t = uTime;
-  float sw = zoomNoise(p, pxT, 140., vec2(t * .05, t * .02));
-  float rp = zoomNoise(p * 1.7, pxT, 40., vec2(-t * .11, t * .07));
+  float sw = zoomNoiseLite(p, pxT, 140., vec2(t * .05, t * .02));
+  float rp = zoomNoiseLite(p * 1.7, pxT, 40., vec2(-t * .11, t * .07));
   col *= .965 + .05 * sw + .035 * rp;
   col += vec3(.9, .95, 1.) * smoothstep(.72, .9, rp) * .035 * (1. - deep * .5);
   // soft shadow of the land, cast down-right
@@ -227,9 +237,13 @@ void main() {
   fragColor = vec4(clamp(alb, 0., 1.), clamp(shade / 1.6, 0., 1.));
 }`,
   FS_LAND: `
-uniform sampler2D uLayer; uniform float uDesat;
+uniform sampler2D uLayer, uTerr; uniform float uDesat; uniform vec3 uLView, uLSize;
 void main() {
-  vec4 L = texelFetch(uLayer, ivec2(gl_FragCoord.xy), 0);
+  // where this point sat in the cached terrain image (the same pixel unless the camera has moved since)
+  vec2 w = worldPos(), css = w * uLView.x + uLView.yz, px = vec2(css.x * uLSize.z, uLSize.y - css.y * uLSize.z);
+  vec2 luv = px / uLSize.xy;
+  vec4 L = all(greaterThanEqual(luv, vec2(0.))) && all(lessThanEqual(luv, vec2(1.))) ? texture(uLayer, luv)
+    : vec4(texture(uTerr, (w - uGrid.xy) / uGrid.z / uCells).rgb, 1. / 1.6);
   // the 2D map lays country colours on top at about 50%: the ground keeps its light and shade but loses most of
   // its hue, so a pink country stays pink over green forest instead of turning brown
   float lum = dot(L.rgb, vec3(.299, .587, .114));
